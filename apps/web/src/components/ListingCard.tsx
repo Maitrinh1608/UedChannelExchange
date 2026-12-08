@@ -1,0 +1,70 @@
+import { Link } from 'react-router-dom';
+import { MapPin, Tag, User as UserIcon } from 'lucide-react';
+import type { Listing } from '../lib/api';
+import {
+  formatVnd,
+  getFulfillmentLabel,
+  getListingTypeLabel,
+} from '../lib/format';
+
+export function ListingCard({ listing }: { listing: Listing }) {
+  const thumb = listing.images[0]?.url;
+
+  return (
+    <Link to={`/listings/${listing.id}`} className="listing-card">
+      <div className="listing-thumb">
+        {thumb ? (
+          <img src={thumb} alt={listing.title} loading="lazy" />
+        ) : (
+          <div style={{ padding: '1rem', textAlign: 'center' }}>
+            <div style={{ fontWeight: 700, color: '#14532d', marginBottom: 4 }}>
+              {listing.type === 'wanted' ? 'Tin tìm đồ' : 'UedChannelExchange'}
+            </div>
+            <div style={{ fontSize: '0.8rem' }}>{listing.categoryName}</div>
+          </div>
+        )}
+      </div>
+
+      <div className="listing-body">
+        <div className="row" style={{ gap: '0.35rem' }}>
+          <span className={`badge badge-${listing.type}`}>
+            {getListingTypeLabel(listing.type)}
+          </span>
+          <span className={`badge badge-${listing.fulfillmentStatus}`}>
+            {getFulfillmentLabel(listing.fulfillmentStatus, listing.type)}
+          </span>
+          {listing.isDemo && <span className="badge badge-demo">Dữ liệu demo</span>}
+        </div>
+
+        <h3 className="listing-title">{listing.title}</h3>
+
+        <div className="listing-price">
+          {listing.type === 'giveaway'
+            ? '0đ (Tặng miễn phí)'
+            : listing.type === 'sell'
+              ? formatVnd(listing.price)
+              : listing.budget
+                ? `Ngân sách: ${formatVnd(listing.budget)}`
+                : 'Tìm đồ (Ngân sách linh hoạt)'}
+        </div>
+
+        <div className="listing-meta">
+          <span className="row" style={{ gap: '0.2rem' }}>
+            <MapPin size={14} />
+            {listing.pickupArea}
+          </span>
+          {listing.itemCondition && (
+            <span className="row" style={{ gap: '0.2rem' }}>
+              <Tag size={14} />
+              {listing.itemCondition}
+            </span>
+          )}
+          <span className="row" style={{ gap: '0.2rem' }}>
+            <UserIcon size={14} />
+            {listing.authorName}
+          </span>
+        </div>
+      </div>
+    </Link>
+  );
+}

@@ -1,0 +1,34 @@
+{
+  "name": "ued-channel-exchange",
+  "version": "1.0.0",
+  "private": true,
+  "description": "UedChannelExchange - Kênh thanh lý, tặng và tìm đồ dùng sinh hoạt dành cho sinh viên UED",
+  "scripts": {
+    "dev": "npm run build:web && wrangler dev",
+    "dev:web": "npm --prefix apps/web run dev",
+    "dev:api": "wrangler dev --port 8787",
+    "build:web": "npm --prefix apps/web run build",
+    "build": "npm run build:web && npm run typecheck",
+    "typecheck": "tsc -p apps/api/tsconfig.json --noEmit && npm --prefix apps/web run typecheck",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply ued-channel-exchange-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply ued-channel-exchange-db --remote",
+    "manager:create": "node scripts/create-manager.mjs",
+    "demo:cards": "node scripts/generate-demo-cards.mjs",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "hono": "^4.7.10",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "rollup": "npm:@rollup/wasm-node@^4.40.2",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.2",
+    "wrangler": "^4.14.0"
+  },
+  "overrides": {
+    "rollup": "$rollup"
+  }
+}

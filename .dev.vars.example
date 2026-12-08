@@ -1,0 +1,14 @@
+# Cloudflare Workers / Wrangler local secrets (.dev.vars)
+# Sao chép tệp này thành .dev.vars khi chạy local với `wrangler dev`.
+# KHÔNG commit .dev.vars hoặc bất kỳ khóa thật nào lên Git.
+
+# Supabase Storage Free (tùy chọn khi chạy local; bắt buộc trên production)
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
+
+# Tên 2 bucket riêng tư (Private buckets) trong Supabase Storage
+SUPABASE_LISTING_BUCKET=ued-listing-images
+SUPABASE_EVIDENCE_BUCKET=ued-report-evidence
+
+# Chế độ local storage fallback khi chưa cấu hình Supabase (chỉ dùng cho dev/test local)
+LOCAL_STORAGE_FALLBACK=true

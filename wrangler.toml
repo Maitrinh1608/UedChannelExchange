@@ -1,0 +1,21 @@
+name = "ued-channel-exchange"
+main = "apps/api/src/index.ts"
+compatibility_date = "2025-04-01"
+workers_dev = true
+
+[assets]
+directory = "apps/web/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ued-channel-exchange-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "apps/api/migrations"
+
+[vars]
+APP_NAME = "UedChannelExchange"
+SUPABASE_LISTING_BUCKET = "ued-listing-images"
+SUPABASE_EVIDENCE_BUCKET = "ued-report-evidence"
