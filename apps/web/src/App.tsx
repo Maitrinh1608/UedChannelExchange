@@ -21,6 +21,7 @@ export default function App() {
           <Route path="/admin" element={<Navigate to="/admin/listing-types" replace />} />
           <Route path="/admin/listing-types" element={<AdminPage section="listing-types" />} />
           <Route path="/admin/categories" element={<AdminPage section="categories" />} />
+          <Route path="/admin/item-conditions" element={<AdminPage section="item-conditions" />} />
           <Route path="/admin/pickup-areas" element={<AdminPage section="pickup-areas" />} />
           <Route path="/admin/managers" element={<AdminPage section="managers" />} />
 

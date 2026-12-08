@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Trash2, Upload } from 'lucide-react';
-import { api, type AttachmentItem, type Category, type ListingTypeConfig, type PickupAreaConfig } from '../lib/api';
-import { FILE_LIMITS, ITEM_CONDITIONS } from '../lib/constants';
+import { api, type AttachmentItem, type Category, type ItemConditionConfig, type ListingTypeConfig, type PickupAreaConfig } from '../lib/api';
+import { FILE_LIMITS } from '../lib/constants';
 import { useAuth } from '../context/AuthContext';
 import { StudentRoleNotice } from '../components/StudentRoleGuard';
 import { inferPricingRule } from '../lib/format';
@@ -19,12 +19,13 @@ export function PostListingPage() {
     { code: 'wanted', displayName: 'Tìm đồ', pricingRule: 'wanted_budget', sortOrder: 3, isActive: true },
   ]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [itemConditions, setItemConditions] = useState<ItemConditionConfig[]>([]);
   const [pickupAreas, setPickupAreas] = useState<PickupAreaConfig[]>([]);
   const [type, setType] = useState<string>('sell');
   const [title, setTitle] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [description, setDescription] = useState('');
-  const [itemCondition, setItemCondition] = useState<string>(ITEM_CONDITIONS[1]);
+  const [itemCondition, setItemCondition] = useState<string>('');
   const [pickupArea, setPickupArea] = useState<string>('');
   const [price, setPrice] = useState('');
   const [budget, setBudget] = useState('');
@@ -49,12 +50,15 @@ export function PostListingPage() {
       .then((res) => {
         setListingTypes(res.listingTypes);
         setCategories(res.categories);
+        setItemConditions(res.itemConditions || []);
         setPickupAreas(res.pickupAreas);
         if (!isEdit) {
           const firstType = res.listingTypes.find((lt) => lt.isActive);
           if (firstType) setType(firstType.code);
           const firstCat = res.categories.find((c) => c.isActive !== false);
           if (firstCat) setCategoryId((prev) => prev || firstCat.id);
+          const firstCond = (res.itemConditions || []).find((c) => c.isActive);
+          if (firstCond) setItemCondition((prev) => prev || firstCond.name);
           const firstArea = res.pickupAreas.find((a) => a.isActive);
           if (firstArea) setPickupArea((prev) => prev || firstArea.name);
         }
@@ -73,7 +77,7 @@ export function PostListingPage() {
         setTitle(l.title);
         setCategoryId(l.categoryId);
         setDescription(l.description);
-        setItemCondition(l.itemCondition || ITEM_CONDITIONS[1]);
+        setItemCondition(l.itemCondition || '');
         setPickupArea(l.pickupArea);
         setPrice(l.price != null ? String(l.price) : '');
         setBudget(l.budget != null ? String(l.budget) : '');
@@ -254,12 +258,16 @@ export function PostListingPage() {
                 className="select"
                 value={itemCondition}
                 onChange={(e) => setItemCondition(e.target.value)}
+                required
               >
-                {ITEM_CONDITIONS.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
+                {itemConditions
+                  .filter((c) => c.isActive || (isEdit && c.name === itemCondition))
+                  .map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {c.name}
+                      {!c.isActive ? ' (đã tắt)' : ''}
+                    </option>
+                  ))}
               </select>
             </div>
           )}

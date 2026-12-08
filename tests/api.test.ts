@@ -786,4 +786,117 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     });
     expect(expIssue.status).toBe(401);
   });
+
+  it('9. Item conditions CRUD, migration preservation, disabled condition edit retention, and Manager rename', async () => {
+    // Seeded 4 item conditions appear in /api/config
+    const cfg = (await (await req('/api/config')).json()) as {
+      itemConditions: Array<{ id: string; name: string; isActive: boolean }>;
+    };
+    expect(cfg.itemConditions.map((c) => c.name)).toEqual([
+      'Mới 99%',
+      'Còn tốt',
+      'Đã qua sử dụng',
+      'Cần sửa nhẹ',
+    ]);
+
+    // Non-admin blocked from Admin item-conditions and manager rename
+    expect((await req('/api/admin/item-conditions', { cookie: studentACookie })).status).toBe(403);
+    expect(
+      (
+        await req(`/api/admin/managers/${managerId}`, {
+          method: 'PATCH',
+          cookie: studentACookie,
+          json: { fullName: 'Hack' },
+        })
+      ).status
+    ).toBe(403);
+
+    // Admin adds & deletes an unused condition
+    const addUnused = await req('/api/admin/item-conditions', {
+      method: 'POST',
+      cookie: adminCookie,
+      json: { name: 'Tình trạng nháp', sortOrder: 99, isActive: true },
+    });
+    expect(addUnused.status).toBe(201);
+    const unusedCondId = ((await addUnused.json()) as { id: string }).id;
+    expect((await req(`/api/admin/item-conditions/${unusedCondId}`, { method: 'DELETE', cookie: adminCookie })).status).toBe(200);
+
+    // Trying to delete 'Còn tốt' (used by approvedListingId) fails with 409
+    expect((await req('/api/admin/item-conditions/cond-con-tot', { method: 'DELETE', cookie: adminCookie })).status).toBe(409);
+
+    // Admin disables 'Còn tốt' -> new listing using 'Còn tốt' is blocked (400), old listing keeps working
+    expect(
+      (
+        await req('/api/admin/item-conditions/cond-con-tot', {
+          method: 'PATCH',
+          cookie: adminCookie,
+          json: { name: 'Còn tốt', sortOrder: 2, isActive: false },
+        })
+      ).status
+    ).toBe(200);
+
+    const form = new FormData();
+    form.append('purpose', 'listing');
+    form.append('file', new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'x.png', { type: 'image/png' }));
+    const imgId = ((await (await req('/api/files/upload', { method: 'POST', cookie: studentACookie, formData: form })).json()) as { file: { id: string } }).file.id;
+
+    expect(
+      (
+        await req('/api/listings', {
+          method: 'POST',
+          cookie: studentACookie,
+          json: {
+            type: 'sell',
+            title: 'Thử tình trạng đã tắt',
+            categoryId: 'cat-books',
+            description: 'Không cho chọn tình trạng đã tắt.',
+            itemCondition: 'Còn tốt',
+            pickupArea: 'KTX UED',
+            price: 50000,
+            attachmentIds: [imgId],
+          },
+        })
+      ).status
+    ).toBe(400);
+
+    // Editing old listing keeping 'Còn tốt' still succeeds
+    const oldListing = (await (await req(`/api/listings/${approvedListingId}`)).json()) as {
+      listing: { images: Array<{ id: string }> };
+    };
+    expect(
+      (
+        await req(`/api/listings/${approvedListingId}`, {
+          method: 'PUT',
+          cookie: studentACookie,
+          json: {
+            type: 'sell',
+            title: 'Thanh lý ấm siêu tốc Sunhouse 1.8L (đã sửa)',
+            categoryId: 'cat-appliances',
+            description: 'Vẫn giữ nguyên tình trạng cũ đã tắt khi sửa nội dung khác.',
+            itemCondition: 'Còn tốt',
+            pickupArea: 'KTX UED',
+            price: 90000,
+            attachmentIds: oldListing.listing.images.map((i) => i.id),
+          },
+        })
+      ).status
+    ).toBe(200);
+
+    // Admin renames Manager -> Manager login code stays stable and Manager logs in with new fullName
+    const renMgr = await req(`/api/admin/managers/${managerId}`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      json: { fullName: 'Quản lý KTX Đã Đổi Tên' },
+    });
+    expect(renMgr.status).toBe(200);
+
+    const mgrLogin = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: 'mgr-quan-ly-ktx-ued', password: 'MgrNewPass@2026' },
+    });
+    expect(mgrLogin.status).toBe(200);
+    const mgrUser = ((await mgrLogin.json()) as { user: { fullName: string; studentId: string } }).user;
+    expect(mgrUser.fullName).toBe('Quản lý KTX Đã Đổi Tên');
+    expect(mgrUser.studentId).toBe('mgr-quan-ly-ktx-ued');
+  });
 });

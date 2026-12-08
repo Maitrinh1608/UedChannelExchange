@@ -53,6 +53,14 @@ export interface PickupAreaConfig {
   listingCount?: number;
 }
 
+export interface ItemConditionConfig {
+  id: string;
+  name: string;
+  sortOrder: number;
+  isActive: boolean;
+  listingCount?: number;
+}
+
 export interface ManagerAccount {
   id: string;
   studentId: string;
@@ -246,6 +254,7 @@ export const api = {
     request<{
       listingTypes: ListingTypeConfig[];
       categories: Category[];
+      itemConditions: ItemConditionConfig[];
       pickupAreas: PickupAreaConfig[];
       supportContact: string;
     }>('/config'),
@@ -431,7 +440,31 @@ export const api = {
     }),
   adminDeletePickupArea: (id: string) =>
     request<{ ok: boolean; message: string }>(`/admin/pickup-areas/${id}`, { method: 'DELETE' }),
+  adminGetItemConditions: () =>
+    request<{ itemConditions: ItemConditionConfig[] }>('/admin/item-conditions'),
+  adminCreateItemCondition: (payload: { name: string; sortOrder: number; isActive: boolean }) =>
+    request<{ id: string; message: string }>('/admin/item-conditions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminUpdateItemCondition: (
+    id: string,
+    payload: { name: string; sortOrder: number; isActive: boolean }
+  ) =>
+    request<{ ok: boolean; message: string }>(`/admin/item-conditions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  adminDeleteItemCondition: (id: string) =>
+    request<{ ok: boolean; message: string }>(`/admin/item-conditions/${id}`, {
+      method: 'DELETE',
+    }),
   adminGetManagers: () => request<{ managers: ManagerAccount[] }>('/admin/managers'),
+  adminUpdateManager: (id: string, payload: { fullName: string }) =>
+    request<{ ok: boolean; fullName: string; message: string }>(`/admin/managers/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   adminCreateManager: (payload: {
     fullName: string;
     username?: string;

@@ -109,7 +109,7 @@ listingRoutes.get('/categories', async (c) => {
 });
 
 listingRoutes.get('/config', async (c) => {
-  const [typesRes, catsRes, areasRes, supportRow] = await Promise.all([
+  const [typesRes, catsRes, condsRes, areasRes, supportRow] = await Promise.all([
     c.env.DB.prepare(
       'SELECT code, display_name, pricing_rule, sort_order, is_active FROM listing_types ORDER BY sort_order ASC'
     ).all<{
@@ -122,6 +122,9 @@ listingRoutes.get('/config', async (c) => {
     c.env.DB.prepare(
       'SELECT id, slug, name, sort_order, is_active FROM categories ORDER BY sort_order ASC, name ASC'
     ).all<{ id: string; slug: string; name: string; sort_order: number; is_active: number }>(),
+    c.env.DB.prepare(
+      'SELECT id, name, sort_order, is_active FROM item_conditions ORDER BY sort_order ASC, name ASC'
+    ).all<{ id: string; name: string; sort_order: number; is_active: number }>(),
     c.env.DB.prepare(
       'SELECT id, name, sort_order, is_active FROM pickup_areas ORDER BY sort_order ASC, name ASC'
     ).all<{ id: string; name: string; sort_order: number; is_active: number }>(),
@@ -144,6 +147,12 @@ listingRoutes.get('/config', async (c) => {
       name: cat.name,
       sortOrder: cat.sort_order,
       isActive: cat.is_active === 1,
+    })),
+    itemConditions: (condsRes.results || []).map((cond) => ({
+      id: cond.id,
+      name: cond.name,
+      sortOrder: cond.sort_order,
+      isActive: cond.is_active === 1,
     })),
     pickupAreas: (areasRes.results || []).map((a) => ({
       id: a.id,
@@ -297,7 +306,7 @@ async function checkConfigForListing(
     itemCondition?: string | null;
     attachmentIds: string[];
   },
-  current: { type: string; categoryId: string; pickupArea: string } | null
+  current: { type: string; categoryId: string; pickupArea: string; itemCondition: string | null } | null
 ): Promise<{ error: string | null; pricingRule?: PricingRule }> {
   const typeRow = await db
     .prepare('SELECT code, pricing_rule, is_active FROM listing_types WHERE code = ?')
@@ -325,6 +334,18 @@ async function checkConfigForListing(
     }
     if (data.attachmentIds.length < 1) {
       return { error: 'Bài đăng tặng 0đ cần ít nhất 1 ảnh món đồ.' };
+    }
+  }
+
+  if (typeRow.pricing_rule === 'sell_price' || typeRow.pricing_rule === 'free_zero') {
+    const condRow = await db
+      .prepare('SELECT id, is_active FROM item_conditions WHERE name = ?')
+      .bind(data.itemCondition!)
+      .first<{ id: string; is_active: number }>();
+    const keepsOldCond = current?.itemCondition === data.itemCondition;
+    if (!condRow && !keepsOldCond) return { error: 'Tình trạng món đồ không tồn tại.' };
+    if (condRow && condRow.is_active !== 1 && !keepsOldCond) {
+      return { error: 'Tình trạng món đồ này hiện đang tạm tắt.' };
     }
   }
 
@@ -457,10 +478,17 @@ listingRoutes.put('/listings/:id', requireAuth, async (c) => {
   const id = c.req.param('id');
 
   const existing = await c.env.DB.prepare(
-    'SELECT id, author_id, type, category_id, pickup_area FROM listings WHERE id = ?'
+    'SELECT id, author_id, type, category_id, pickup_area, item_condition FROM listings WHERE id = ?'
   )
     .bind(id)
-    .first<{ id: string; author_id: string; type: string; category_id: string; pickup_area: string }>();
+    .first<{
+      id: string;
+      author_id: string;
+      type: string;
+      category_id: string;
+      pickup_area: string;
+      item_condition: string | null;
+    }>();
 
   if (!existing) {
     return c.json({ error: 'Không tìm thấy bài đăng.' }, 404);
@@ -488,6 +516,7 @@ listingRoutes.put('/listings/:id', requireAuth, async (c) => {
     type: existing.type,
     categoryId: existing.category_id,
     pickupArea: existing.pickup_area,
+    itemCondition: existing.item_condition,
   });
   if (cfgCheck.error) {
     return c.json({ error: cfgCheck.error }, 400);

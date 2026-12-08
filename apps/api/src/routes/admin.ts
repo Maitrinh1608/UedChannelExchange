@@ -392,6 +392,134 @@ adminRoutes.delete('/pickup-areas/:id', async (c) => {
   return c.json({ ok: true, message: 'Đã xóa khu vực.' });
 });
 
+// ─── 3B. TÌNH TRẠNG MÓN ĐỒ ───
+
+const itemConditionSchema = z.object({
+  name: z.string().trim().min(2, 'Tên tình trạng cần ít nhất 2 ký tự').max(60),
+  sortOrder: z.number().int().min(0).max(999).default(10),
+  isActive: z.boolean().default(true),
+});
+
+adminRoutes.get('/item-conditions', async (c) => {
+  const res = await c.env.DB.prepare(
+    `SELECT ic.id, ic.name, ic.sort_order, ic.is_active,
+            (SELECT COUNT(*) FROM listings l WHERE l.item_condition = ic.name) AS listing_count
+     FROM item_conditions ic
+     ORDER BY ic.sort_order ASC, ic.name ASC`
+  ).all<{
+    id: string;
+    name: string;
+    sort_order: number;
+    is_active: number;
+    listing_count: number;
+  }>();
+
+  return c.json({
+    itemConditions: (res.results || []).map((r) => ({
+      id: r.id,
+      name: r.name,
+      sortOrder: r.sort_order,
+      isActive: r.is_active === 1,
+      listingCount: r.listing_count,
+    })),
+  });
+});
+
+adminRoutes.post('/item-conditions', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = itemConditionSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message || 'Dữ liệu tình trạng không hợp lệ.' },
+      400
+    );
+  }
+
+  const dup = await c.env.DB.prepare('SELECT id FROM item_conditions WHERE name = ?')
+    .bind(parsed.data.name)
+    .first<{ id: string }>();
+  if (dup) {
+    return c.json({ error: 'Tên tình trạng món đồ này đã tồn tại.' }, 409);
+  }
+
+  const id = `cond-${toSlug(parsed.data.name).slice(0, 24)}-${generateId().slice(0, 4)}`;
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare(
+    `INSERT INTO item_conditions (id, name, sort_order, is_active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+    .bind(id, parsed.data.name, parsed.data.sortOrder, parsed.data.isActive ? 1 : 0, nowIso, nowIso)
+    .run();
+
+  return c.json({ id, message: 'Đã thêm tình trạng món đồ mới.' }, 201);
+});
+
+adminRoutes.patch('/item-conditions/:id', async (c) => {
+  const id = c.req.param('id');
+  const existing = await c.env.DB.prepare('SELECT id, name FROM item_conditions WHERE id = ?')
+    .bind(id)
+    .first<{ id: string; name: string }>();
+  if (!existing) return c.json({ error: 'Không tìm thấy tình trạng món đồ.' }, 404);
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = itemConditionSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message || 'Dữ liệu tình trạng không hợp lệ.' },
+      400
+    );
+  }
+
+  const dup = await c.env.DB.prepare('SELECT id FROM item_conditions WHERE name = ? AND id != ?')
+    .bind(parsed.data.name, id)
+    .first<{ id: string }>();
+  if (dup) {
+    return c.json({ error: 'Tên tình trạng món đồ này đã tồn tại.' }, 409);
+  }
+
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare(
+    `UPDATE item_conditions SET name = ?, sort_order = ?, is_active = ?, updated_at = ? WHERE id = ?`
+  )
+    .bind(parsed.data.name, parsed.data.sortOrder, parsed.data.isActive ? 1 : 0, nowIso, id)
+    .run();
+
+  if (existing.name !== parsed.data.name) {
+    await c.env.DB.prepare('UPDATE listings SET item_condition = ? WHERE item_condition = ?')
+      .bind(parsed.data.name, existing.name)
+      .run();
+  }
+
+  return c.json({ ok: true, message: 'Đã cập nhật tình trạng món đồ.' });
+});
+
+adminRoutes.delete('/item-conditions/:id', async (c) => {
+  const id = c.req.param('id');
+  const existing = await c.env.DB.prepare('SELECT id, name FROM item_conditions WHERE id = ?')
+    .bind(id)
+    .first<{ id: string; name: string }>();
+  if (!existing) return c.json({ error: 'Không tìm thấy tình trạng món đồ.' }, 404);
+
+  const countRow = await c.env.DB.prepare(
+    'SELECT COUNT(*) AS cnt FROM listings WHERE item_condition = ?'
+  )
+    .bind(existing.name)
+    .first<{ cnt: number }>();
+
+  if ((countRow?.cnt || 0) > 0) {
+    return c.json(
+      {
+        error:
+          'Không thể xóa tình trạng đang có bài đăng sử dụng. Hãy tắt hiển thị thay vì xóa.',
+      },
+      409
+    );
+  }
+
+  await c.env.DB.prepare('DELETE FROM item_conditions WHERE id = ?').bind(id).run();
+  return c.json({ ok: true, message: 'Đã xóa tình trạng món đồ.' });
+});
+
 // ─── 4. QUẢN LÝ TÀI KHOẢN MANAGER ───
 
 const createManagerSchema = z.object({
@@ -540,6 +668,33 @@ adminRoutes.post('/managers', async (c) => {
   }
 
   return c.json({ error: 'Không thể sinh mã Manager duy nhất lúc này. Vui lòng thử lại.' }, 409);
+});
+
+const updateManagerSchema = z.object({
+  fullName: z.string().trim().min(2, 'Họ tên cần ít nhất 2 ký tự').max(80),
+});
+
+adminRoutes.patch('/managers/:id', async (c) => {
+  const targetId = c.req.param('id');
+  const target = await c.env.DB.prepare('SELECT id, role FROM users WHERE id = ?')
+    .bind(targetId)
+    .first<{ id: string; role: string }>();
+  if (!target || target.role !== 'manager') {
+    return c.json({ error: 'Không tìm thấy tài khoản Manager.' }, 404);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = updateManagerSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Họ tên không hợp lệ.' }, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare('UPDATE users SET full_name = ?, updated_at = ? WHERE id = ?')
+    .bind(parsed.data.fullName, nowIso, targetId)
+    .run();
+
+  return c.json({ ok: true, fullName: parsed.data.fullName, message: 'Đã cập nhật họ tên Manager.' });
 });
 
 adminRoutes.patch('/managers/:id/lock', async (c) => {

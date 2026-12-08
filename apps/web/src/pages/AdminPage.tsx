@@ -10,6 +10,7 @@ import {
   MapPin,
   Plus,
   Save,
+  SlidersHorizontal,
   Tags,
   Trash2,
   Unlock,
@@ -18,6 +19,7 @@ import {
 import {
   api,
   type Category,
+  type ItemConditionConfig,
   type ListingTypeConfig,
   type ManagerAccount,
   type PickupAreaConfig,
@@ -27,11 +29,17 @@ import { useAuth } from '../context/AuthContext';
 import { formatDateTime } from '../lib/format';
 import { ManagementShell, type SidebarNavItem } from '../components/ManagementShell';
 
-export type AdminSection = 'listing-types' | 'categories' | 'pickup-areas' | 'managers';
+export type AdminSection =
+  | 'listing-types'
+  | 'categories'
+  | 'item-conditions'
+  | 'pickup-areas'
+  | 'managers';
 
 const ADMIN_NAV_ITEMS: SidebarNavItem[] = [
   { to: '/admin/listing-types', label: 'Loại bài đăng', icon: <Tags size={17} /> },
   { to: '/admin/categories', label: 'Danh mục đồ dùng', icon: <FolderTree size={17} /> },
+  { to: '/admin/item-conditions', label: 'Tình trạng món đồ', icon: <SlidersHorizontal size={17} /> },
   { to: '/admin/pickup-areas', label: 'Khu vực giao nhận', icon: <MapPin size={17} /> },
   { to: '/admin/managers', label: 'Tài khoản Manager', icon: <Users size={17} /> },
 ];
@@ -45,6 +53,7 @@ export function AdminPage({ section }: { section: AdminSection }) {
 
   const [listingTypes, setListingTypes] = useState<ListingTypeConfig[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [itemConditions, setItemConditions] = useState<ItemConditionConfig[]>([]);
   const [pickupAreas, setPickupAreas] = useState<PickupAreaConfig[]>([]);
   const [managers, setManagers] = useState<ManagerAccount[]>([]);
 
@@ -54,8 +63,12 @@ export function AdminPage({ section }: { section: AdminSection }) {
 
   const [newCatName, setNewCatName] = useState('');
   const [newCatOrder, setNewCatOrder] = useState('10');
+  const [newCondName, setNewCondName] = useState('');
+  const [newCondOrder, setNewCondOrder] = useState('10');
   const [newAreaName, setNewAreaName] = useState('');
   const [newAreaOrder, setNewAreaOrder] = useState('10');
+
+  const [mgrEditNames, setMgrEditNames] = useState<Record<string, string>>({});
 
   const [supportContact, setSupportContact] = useState('');
   const [savingSupport, setSavingSupport] = useState(false);
@@ -85,6 +98,9 @@ export function AdminPage({ section }: { section: AdminSection }) {
       } else if (section === 'categories') {
         const res = await api.adminGetCategories();
         setCategories(res.categories);
+      } else if (section === 'item-conditions') {
+        const res = await api.adminGetItemConditions();
+        setItemConditions(res.itemConditions);
       } else if (section === 'pickup-areas') {
         const res = await api.adminGetPickupAreas();
         setPickupAreas(res.pickupAreas);
@@ -94,6 +110,9 @@ export function AdminPage({ section }: { section: AdminSection }) {
           api.adminGetSupportContact(),
         ]);
         setManagers(mgrRes.managers);
+        const nameMap: Record<string, string> = {};
+        for (const m of mgrRes.managers) nameMap[m.id] = m.fullName;
+        setMgrEditNames(nameMap);
         setSupportContact(supRes.supportContact || '');
       }
     } catch (err) {
@@ -281,6 +300,69 @@ export function AdminPage({ section }: { section: AdminSection }) {
     }
   }
 
+  async function handleAddCondition(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.adminCreateItemCondition({
+        name: newCondName.trim(),
+        sortOrder: Number(newCondOrder) || 10,
+        isActive: true,
+      });
+      setNotice(res.message);
+      setNewCondName('');
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Thêm tình trạng thất bại.');
+    }
+  }
+
+  async function saveCondition(cond: ItemConditionConfig) {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.adminUpdateItemCondition(cond.id, {
+        name: cond.name,
+        sortOrder: cond.sortOrder,
+        isActive: cond.isActive,
+      });
+      setNotice(res.message);
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Cập nhật tình trạng thất bại.');
+    }
+  }
+
+  async function deleteCondition(id: string) {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.adminDeleteItemCondition(id);
+      setNotice(res.message);
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể xóa tình trạng món đồ.');
+    }
+  }
+
+  async function handleUpdateManagerName(managerId: string) {
+    setError(null);
+    setNotice(null);
+    const fullName = (mgrEditNames[managerId] || '').trim();
+    if (fullName.length < 2) {
+      setError('Họ tên Manager cần ít nhất 2 ký tự.');
+      return;
+    }
+    try {
+      const res = await api.adminUpdateManager(managerId, { fullName });
+      setNotice(res.message);
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Cập nhật họ tên Manager thất bại.');
+    }
+  }
+
   async function handleCreateManager(e: React.FormEvent) {
     e.preventDefault();
     if (creatingMgr) return;
@@ -345,9 +427,11 @@ export function AdminPage({ section }: { section: AdminSection }) {
       ? 'Loại bài đăng'
       : section === 'categories'
         ? 'Danh mục đồ dùng'
-        : section === 'pickup-areas'
-          ? 'Khu vực giao nhận'
-          : 'Tài khoản Manager';
+        : section === 'item-conditions'
+          ? 'Tình trạng món đồ'
+          : section === 'pickup-areas'
+            ? 'Khu vực giao nhận'
+            : 'Tài khoản Manager';
 
   return (
     <ManagementShell
@@ -607,6 +691,99 @@ export function AdminPage({ section }: { section: AdminSection }) {
             </div>
           ))}
         </div>
+      ) : section === 'item-conditions' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <form onSubmit={handleAddCondition} className="card-cream row" style={{ alignItems: 'flex-end' }}>
+            <div style={{ flex: 1, minWidth: 200 }}>
+              <label className="form-label">Thêm tình trạng món đồ mới (mã tự sinh ở máy chủ)</label>
+              <input
+                type="text"
+                className="input"
+                placeholder="Ví dụ: Mới 100% (nguyên hộp)"
+                value={newCondName}
+                onChange={(e) => setNewCondName(e.target.value)}
+                required
+              />
+            </div>
+            <div style={{ width: 95 }}>
+              <label className="form-label">Thứ tự</label>
+              <input
+                type="number"
+                className="input"
+                value={newCondOrder}
+                onChange={(e) => setNewCondOrder(e.target.value)}
+              />
+            </div>
+            <button type="submit" className="btn btn-primary btn-sm">
+              <Plus size={15} /> Thêm
+            </button>
+          </form>
+
+          {itemConditions.map((cond) => (
+            <div key={cond.id} className="card">
+              <div className="row" style={{ gap: '0.75rem', alignItems: 'flex-end' }}>
+                <div style={{ flex: 1, minWidth: 200 }}>
+                  <label className="form-label">
+                    Tên tình trạng <span className="form-hint">({cond.listingCount ?? 0} bài)</span>
+                  </label>
+                  <input
+                    type="text"
+                    className="input"
+                    value={cond.name}
+                    onChange={(e) =>
+                      setItemConditions((prev) =>
+                        prev.map((x) => (x.id === cond.id ? { ...x, name: e.target.value } : x))
+                      )
+                    }
+                  />
+                </div>
+                <div style={{ width: 90 }}>
+                  <label className="form-label">Thứ tự</label>
+                  <input
+                    type="number"
+                    className="input"
+                    value={cond.sortOrder}
+                    onChange={(e) =>
+                      setItemConditions((prev) =>
+                        prev.map((x) =>
+                          x.id === cond.id ? { ...x, sortOrder: Number(e.target.value) } : x
+                        )
+                      )
+                    }
+                  />
+                </div>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={cond.isActive}
+                    onChange={(e) =>
+                      setItemConditions((prev) =>
+                        prev.map((x) => (x.id === cond.id ? { ...x, isActive: e.target.checked } : x))
+                      )
+                    }
+                  />
+                  <span>Đang bật</span>
+                </label>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => saveCondition(cond)}>
+                  <Save size={14} /> Lưu
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={(cond.listingCount ?? 0) > 0}
+                  title={
+                    (cond.listingCount ?? 0) > 0
+                      ? 'Đang có bài đăng sử dụng — hãy tắt hiển thị thay vì xóa'
+                      : 'Xóa tình trạng món đồ'
+                  }
+                  onClick={() => deleteCondition(cond.id)}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
       ) : section === 'pickup-areas' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <form onSubmit={handleAddArea} className="card-cream row" style={{ alignItems: 'flex-end' }}>
@@ -844,6 +1021,30 @@ export function AdminPage({ section }: { section: AdminSection }) {
                   </div>
                 )}
                 <div className="card-cream">
+                  <div className="row" style={{ marginBottom: '0.65rem', alignItems: 'flex-end' }}>
+                    <div style={{ flex: 1, minWidth: 200 }}>
+                      <label className="form-label" htmlFor={`mgr-edit-name-${m.id}`}>
+                        Sửa thông tin (Họ tên hiển thị)
+                      </label>
+                      <input
+                        id={`mgr-edit-name-${m.id}`}
+                        type="text"
+                        className="input"
+                        value={mgrEditNames[m.id] ?? m.fullName}
+                        onChange={(e) =>
+                          setMgrEditNames((prev) => ({ ...prev, [m.id]: e.target.value }))
+                        }
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => handleUpdateManagerName(m.id)}
+                    >
+                      <Save size={14} /> Lưu thông tin
+                    </button>
+                  </div>
+
                   {!m.isLocked && (
                     <div className="form-group" style={{ marginBottom: '0.5rem' }}>
                       <label className="form-label">Lý do khóa Manager</label>
