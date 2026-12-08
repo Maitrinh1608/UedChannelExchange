@@ -51,12 +51,6 @@ export const registerSchema = z
       .string()
       .trim()
       .regex(/^[0-9A-Za-z]{6,20}$/, 'Mã sinh viên gồm 6-20 ký tự chữ hoặc số, không có khoảng trắng'),
-    username: z
-      .string()
-      .trim()
-      .regex(/^[a-zA-Z0-9._-]{3,30}$/, 'Tên đăng nhập gồm 3-30 ký tự chữ, số, ., _, -')
-      .optional()
-      .or(z.literal('')),
     className: z.string().trim().max(60).optional().or(z.literal('')),
     majorName: z.string().trim().max(100).optional().or(z.literal('')),
     phone: z
@@ -80,13 +74,6 @@ export const registerSchema = z
 
 export const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2, 'Họ tên cần ít nhất 2 ký tự').max(80, 'Họ tên tối đa 80 ký tự'),
-  username: z
-    .string()
-    .trim()
-    .regex(/^[a-zA-Z0-9._-]{3,30}$/, 'Tên đăng nhập gồm 3-30 ký tự chữ, số, ., _, -')
-    .nullable()
-    .optional()
-    .or(z.literal('')),
   className: z.string().trim().max(60).nullable().optional().or(z.literal('')),
   majorName: z.string().trim().max(100).nullable().optional().or(z.literal('')),
   phone: z
@@ -113,7 +100,7 @@ export const changePasswordSchema = z
   });
 
 export const loginSchema = z.object({
-  studentId: z.string().trim().min(1, 'Vui lòng nhập mã sinh viên hoặc tên đăng nhập').max(40),
+  studentId: z.string().trim().min(1, 'Vui lòng nhập mã sinh viên hoặc mã tài khoản').max(40),
   password: z.string().min(1, 'Vui lòng nhập mật khẩu').max(128),
 });
 

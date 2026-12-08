@@ -185,7 +185,6 @@ export const api = {
   register: (payload: {
     fullName: string;
     studentId: string;
-    username?: string;
     className?: string;
     majorName?: string;
     phone?: string;
@@ -201,7 +200,6 @@ export const api = {
     }),
   updateProfile: (payload: {
     fullName: string;
-    username?: string | null;
     className?: string | null;
     majorName?: string | null;
     phone?: string | null;

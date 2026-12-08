@@ -10,7 +10,6 @@ export function ProfilePage() {
   const navigate = useNavigate();
 
   const [fullName, setFullName] = useState('');
-  const [username, setUsername] = useState('');
   const [className, setClassName] = useState('');
   const [majorName, setMajorName] = useState('');
   const [phone, setPhone] = useState('');
@@ -42,7 +41,6 @@ export function ProfilePage() {
     }
     if (user) {
       setFullName(user.fullName || '');
-      setUsername(user.username || '');
       setClassName(user.className || '');
       setMajorName(user.majorName || '');
       setPhone(user.phone || '');
@@ -92,7 +90,6 @@ export function ProfilePage() {
     try {
       const res = await api.updateProfile({
         fullName: fullName.trim(),
-        username: username.trim() || null,
         className: className.trim() || null,
         majorName: majorName.trim() || null,
         phone: phone.trim() || null,
@@ -142,7 +139,7 @@ export function ProfilePage() {
       <div className="card">
         <h1 className="page-heading">Hồ sơ cá nhân</h1>
         <p className="page-sub">
-          Cập nhật ảnh đại diện, tên đăng nhập, lớp/ngành và thông tin liên hệ của bạn.
+          Cập nhật ảnh đại diện, lớp/ngành và thông tin liên hệ của bạn.
         </p>
 
         {profileError && <div className="alert alert-error">{profileError}</div>}
@@ -184,6 +181,20 @@ export function ProfilePage() {
 
         <form onSubmit={handleSaveProfile}>
           <div className="form-group">
+            <label className="form-label" htmlFor="prof-student-id">
+              Mã sinh viên (chỉ đọc)
+            </label>
+            <input
+              id="prof-student-id"
+              type="text"
+              className="input"
+              value={user.studentId}
+              readOnly
+              disabled
+            />
+          </div>
+
+          <div className="form-group">
             <label className="form-label" htmlFor="prof-fullname">
               Họ và tên *
             </label>
@@ -194,20 +205,6 @@ export function ProfilePage() {
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               required
-            />
-          </div>
-
-          <div className="form-group">
-            <label className="form-label" htmlFor="prof-username">
-              Tên đăng nhập
-            </label>
-            <input
-              id="prof-username"
-              type="text"
-              className="input"
-              placeholder="Đặt tên đăng nhập dễ nhớ (3-30 ký tự)"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
             />
           </div>
 

@@ -136,7 +136,6 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       json: {
         fullName: 'Nguyễn Minh Anh',
         studentId: '0001202601',
-        username: 'minhanh.ued',
         className: '24CNTT',
         majorName: 'Công nghệ thông tin',
         phone: '0905123456',
@@ -169,7 +168,6 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       cookie: studentACookie,
       json: {
         fullName: 'Nguyễn Minh Anh',
-        username: 'minhanh.ued',
         className: '24CNTT-CLC',
         majorName: 'Công nghệ thông tin',
         phone: '0905999888',
@@ -181,7 +179,7 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     expect(profRes.status).toBe(200);
     expect((await req(`/api/files/${avatarId}`)).status).toBe(200);
 
-    // Change password and login by username
+    // Change password; even if a legacy student has a username in D1, login only accepts student_id (preserving leading zeros)
     const pwRes = await req('/api/auth/password', {
       method: 'PUT',
       cookie: studentACookie,
@@ -193,12 +191,19 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     });
     expect(pwRes.status).toBe(200);
 
-    const loginByUsername = await req('/api/auth/login', {
+    sqlite.prepare("UPDATE users SET username = 'legacy.sv' WHERE student_id = '0001202601'").run();
+    const loginByOldUsername = await req('/api/auth/login', {
       method: 'POST',
-      json: { studentId: 'minhanh.ued', password: 'NewPassword123!' },
+      json: { studentId: 'legacy.sv', password: 'NewPassword123!' },
     });
-    expect(loginByUsername.status).toBe(200);
-    studentACookie = extractCookie(loginByUsername);
+    expect(loginByOldUsername.status).toBe(401);
+
+    const loginByStudentId = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: '0001202601', password: 'NewPassword123!' },
+    });
+    expect(loginByStudentId.status).toBe(200);
+    studentACookie = extractCookie(loginByStudentId);
 
     // Register Student B and Student C
     const regB = await req('/api/auth/register', {

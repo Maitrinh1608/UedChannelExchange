@@ -43,7 +43,6 @@ authRoutes.post('/register', async (c) => {
     fullName,
     studentId,
     password,
-    username,
     className,
     majorName,
     phone,
@@ -51,7 +50,6 @@ authRoutes.post('/register', async (c) => {
     email,
   } = parsed.data;
 
-  const cleanUsername = username?.trim() || null;
   const cleanClassName = className?.trim() || null;
   const cleanMajorName = majorName?.trim() || null;
   const cleanPhone = phone?.trim() || null;
@@ -69,15 +67,6 @@ authRoutes.post('/register', async (c) => {
     );
   }
 
-  if (cleanUsername) {
-    const existingUsername = await c.env.DB.prepare('SELECT id FROM users WHERE username = ?')
-      .bind(cleanUsername)
-      .first<{ id: string }>();
-    if (existingUsername) {
-      return c.json({ error: 'Tên đăng nhập này đã được sử dụng. Vui lòng chọn tên khác.' }, 409);
-    }
-  }
-
   const id = generateId();
   const passwordHash = await hashPassword(password);
   const nowIso = new Date().toISOString();
@@ -88,12 +77,11 @@ authRoutes.post('/register', async (c) => {
       `INSERT INTO users (
         id, student_id, username, full_name, class_name, major_name, phone, has_zalo, email,
         avatar_attachment_id, password_hash, role, card_verified, card_verified_at, is_demo, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'student', 1, ?, 0, ?, ?)`
+      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, 'student', 1, ?, 0, ?, ?)`
     )
       .bind(
         id,
         studentId,
-        cleanUsername,
         fullName,
         cleanClassName,
         cleanMajorName,
@@ -109,7 +97,7 @@ authRoutes.post('/register', async (c) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (msg.includes('UNIQUE')) {
-      return c.json({ error: 'Mã sinh viên hoặc tên đăng nhập này đã tồn tại trong hệ thống.' }, 409);
+      return c.json({ error: 'Mã sinh viên này đã tồn tại trong hệ thống.' }, 409);
     }
     throw err;
   }
@@ -122,7 +110,7 @@ authRoutes.post('/register', async (c) => {
       user: {
         id,
         studentId,
-        username: cleanUsername,
+        username: null,
         fullName,
         className: cleanClassName,
         majorName: cleanMajorName,
@@ -164,11 +152,12 @@ authRoutes.post('/login', async (c) => {
     );
   }
 
+  // Sinh viên chỉ đăng nhập bằng student_id; Admin/Manager giữ hỗ trợ đăng nhập bằng student_id hoặc username
   const userRow = await c.env.DB.prepare(
     `SELECT id, student_id, username, full_name, class_name, major_name, phone, has_zalo, email,
             avatar_attachment_id, password_hash, role, card_verified, card_verified_at, is_locked, lock_reason
      FROM users
-     WHERE student_id = ? OR username = ?`
+     WHERE student_id = ? OR (username = ? AND role != 'student')`
   )
     .bind(identifier, identifier)
     .first<{
@@ -192,7 +181,7 @@ authRoutes.post('/login', async (c) => {
 
   if (!userRow || !(await verifyPassword(password, userRow.password_hash))) {
     await recordFailedLogin(c, identifier);
-    return c.json({ error: 'Mã sinh viên / tên đăng nhập hoặc mật khẩu không đúng.' }, 401);
+    return c.json({ error: 'Mã sinh viên / mã tài khoản hoặc mật khẩu không đúng.' }, 401);
   }
 
   if (userRow.is_locked === 1) {
@@ -244,22 +233,12 @@ authRoutes.put('/profile', requireAuth, async (c) => {
   }
 
   const data = parsed.data;
-  const cleanUsername = data.username?.trim() || null;
   const cleanClassName = data.className?.trim() || null;
   const cleanMajorName = data.majorName?.trim() || null;
   const cleanPhone = data.phone?.trim() || null;
   const cleanEmail = data.email?.trim() || null;
   const avatarId =
     data.avatarAttachmentId !== undefined ? data.avatarAttachmentId : user.avatarAttachmentId;
-
-  if (cleanUsername) {
-    const dup = await c.env.DB.prepare('SELECT id FROM users WHERE username = ? AND id != ?')
-      .bind(cleanUsername, user.id)
-      .first<{ id: string }>();
-    if (dup) {
-      return c.json({ error: 'Tên đăng nhập này đã được người khác sử dụng.' }, 409);
-    }
-  }
 
   if (avatarId) {
     const att = await c.env.DB.prepare(
@@ -275,12 +254,11 @@ authRoutes.put('/profile', requireAuth, async (c) => {
   const nowIso = new Date().toISOString();
   await c.env.DB.prepare(
     `UPDATE users
-     SET username = ?, full_name = ?, class_name = ?, major_name = ?,
+     SET full_name = ?, class_name = ?, major_name = ?,
          phone = ?, has_zalo = ?, email = ?, avatar_attachment_id = ?, updated_at = ?
      WHERE id = ?`
   )
     .bind(
-      cleanUsername,
       data.fullName.trim(),
       cleanClassName,
       cleanMajorName,
@@ -297,7 +275,6 @@ authRoutes.put('/profile', requireAuth, async (c) => {
     message: 'Đã cập nhật hồ sơ cá nhân.',
     user: {
       ...user,
-      username: cleanUsername,
       fullName: data.fullName.trim(),
       className: cleanClassName,
       majorName: cleanMajorName,
@@ -339,7 +316,7 @@ authRoutes.put('/password', requireAuth, async (c) => {
 });
 
 const verifyResetCodeSchema = z.object({
-  identifier: z.string().trim().min(1, 'Vui lòng nhập mã sinh viên hoặc tên đăng nhập').max(40),
+  identifier: z.string().trim().min(1, 'Vui lòng nhập mã sinh viên hoặc mã tài khoản').max(40),
   code: z.string().trim().regex(/^\d{6}$/, 'Mã đặt lại phải gồm đúng 6 chữ số'),
 });
 
@@ -366,7 +343,7 @@ authRoutes.post('/reset-password/verify', async (c) => {
 
   const { identifier, code } = parsed.data;
   const userRow = await c.env.DB.prepare(
-    `SELECT id, role FROM users WHERE student_id = ? OR username = ?`
+    `SELECT id, role FROM users WHERE student_id = ? OR (username = ? AND role != 'student')`
   )
     .bind(identifier, identifier)
     .first<{ id: string; role: string }>();

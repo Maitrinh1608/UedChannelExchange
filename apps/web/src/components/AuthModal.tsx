@@ -35,7 +35,6 @@ export function AuthModal() {
   // Register form state (preserved across failed submits / OCR updates)
   const [fullName, setFullName] = useState('');
   const [studentId, setStudentId] = useState('');
-  const [username, setUsername] = useState('');
   const [className, setClassName] = useState('');
   const [majorName, setMajorName] = useState('');
   const [phone, setPhone] = useState('');
@@ -170,9 +169,6 @@ export function AuthModal() {
     if (!/^[0-9A-Za-z]{6,20}$/.test(studentId.trim())) {
       return 'Mã sinh viên cần gồm 6-20 ký tự chữ hoặc số, không có khoảng trắng.';
     }
-    if (username.trim() && !/^[a-zA-Z0-9._-]{3,30}$/.test(username.trim())) {
-      return 'Tên đăng nhập gồm 3-30 ký tự chữ, số, dấu chấm, gạch dưới hoặc gạch ngang.';
-    }
     if (regPassword.length < 8) {
       return 'Mật khẩu cần ít nhất 8 ký tự.';
     }
@@ -205,7 +201,6 @@ export function AuthModal() {
       const res = await api.register({
         fullName: fullName.trim(),
         studentId: studentId.trim(),
-        username: username.trim() || undefined,
         className: finalClassName || undefined,
         majorName: finalMajorName || undefined,
         phone: phone.trim() || undefined,
@@ -346,7 +341,7 @@ export function AuthModal() {
 
             <div className="form-group">
               <label className="form-label" htmlFor="modal-login-id">
-                Mã sinh viên / Tên đăng nhập / Mã Manager
+                Mã sinh viên / Mã tài khoản
               </label>
               <input
                 ref={loginInputRef}
@@ -354,7 +349,7 @@ export function AuthModal() {
                 name="username"
                 type="text"
                 className="input"
-                placeholder="Nhập mã sinh viên hoặc tên đăng nhập"
+                placeholder="Nhập mã sinh viên hoặc mã tài khoản"
                 value={loginIdentifier}
                 onChange={(e) => setLoginIdentifier(e.target.value)}
                 autoComplete="username"
@@ -455,23 +450,6 @@ export function AuthModal() {
                 autoComplete="off"
                 disabled={regSubmitting}
                 required
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" htmlFor="modal-reg-username">
-                Tên đăng nhập (tùy chọn)
-              </label>
-              <input
-                id="modal-reg-username"
-                name="reg_username"
-                type="text"
-                className="input"
-                placeholder="Ví dụ: minhanh.ued"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                autoComplete="off"
-                disabled={regSubmitting}
               />
             </div>
 
@@ -641,14 +619,14 @@ export function AuthModal() {
 
             <div className="form-group">
               <label className="form-label" htmlFor="modal-reset-id">
-                Mã sinh viên / Tên đăng nhập / Mã Manager *
+                Mã sinh viên / Mã tài khoản *
               </label>
               <input
                 ref={resetIdInputRef}
                 id="modal-reset-id"
                 type="text"
                 className="input"
-                placeholder="Nhập mã sinh viên hoặc tên đăng nhập"
+                placeholder="Nhập mã sinh viên hoặc mã tài khoản"
                 value={resetIdentifier}
                 onChange={(e) => setResetIdentifier(e.target.value)}
                 required
