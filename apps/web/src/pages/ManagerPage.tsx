@@ -131,7 +131,7 @@ export function ManagerPage() {
   return (
     <div>
       <div className="row" style={{ marginBottom: '0.35rem' }}>
-        <ShieldCheck size={24} color="#14532d" />
+        <ShieldCheck size={24} color="#123a6d" />
         <h1 className="page-heading" style={{ margin: 0 }}>
           Trang Quản lý (Manager)
         </h1>

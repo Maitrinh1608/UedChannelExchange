@@ -288,8 +288,8 @@ export function ProfilePage() {
 
       <div className="card">
         <div className="row" style={{ marginBottom: '0.5rem' }}>
-          <KeyRound size={20} color="#14532d" />
-          <h2 style={{ margin: 0, fontSize: '1.1rem', color: '#14532d' }}>Đổi mật khẩu</h2>
+          <KeyRound size={20} color="#123a6d" />
+          <h2 style={{ margin: 0, fontSize: '1.1rem', color: '#123a6d' }}>Đổi mật khẩu</h2>
         </div>
 
         {passwordError && <div className="alert alert-error">{passwordError}</div>}

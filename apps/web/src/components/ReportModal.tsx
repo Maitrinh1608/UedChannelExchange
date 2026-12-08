@@ -95,7 +95,7 @@ export function ReportModal({
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="report-title">
       <div className="modal-card">
         <div className="row-between" style={{ marginBottom: '0.75rem' }}>
-          <h3 id="report-title" style={{ margin: 0, color: '#14532d' }}>
+          <h3 id="report-title" style={{ margin: 0, color: '#123a6d' }}>
             Báo vấn đề
           </h3>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>

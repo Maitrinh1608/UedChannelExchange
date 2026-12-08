@@ -4,7 +4,7 @@
 
 ## Kiến trúc & Công nghệ (100% gói miễn phí)
 
-- **Frontend (`apps/web/`)**: React, Vite, TypeScript — giao diện tiếng Việt ưu tiên điện thoại (xanh lá đậm & nền kem).
+- **Frontend (`apps/web/`)**: React, Vite, TypeScript — giao diện tiếng Việt ưu tiên điện thoại (nền màu be & xanh dương).
 - **Backend (`apps/api/`)**: Hono, TypeScript chạy trên **Cloudflare Workers Free**, deploy cùng một Worker và chung tên miền với frontend (`/api/*`).
 - **Cơ sở dữ liệu (`apps/api/migrations/`)**: **Cloudflare D1 Free** lưu tài khoản (`student`, `manager`, `admin`), phiên đăng nhập, cấu hình hệ thống (loại bài đăng, danh mục, khu vực giao nhận), bài đăng, lịch sử duyệt, hội thoại, tin nhắn, báo cáo và metadata tệp đính kèm.
 - **Lưu trữ tệp**: **Supabase Storage Free** với 2 bucket riêng tư (`ued-listing-images` và `ued-report-evidence`). Mọi tệp đều được kiểm tra quyền truy cập qua backend `/api/files/:id`.

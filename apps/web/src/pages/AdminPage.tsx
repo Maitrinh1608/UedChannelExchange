@@ -228,7 +228,7 @@ export function AdminPage() {
   return (
     <div>
       <div className="row" style={{ marginBottom: '0.35rem' }}>
-        <Settings size={24} color="#14532d" />
+        <Settings size={24} color="#123a6d" />
         <h1 className="page-heading" style={{ margin: 0 }}>
           Trang Quản trị (Admin)
         </h1>
@@ -497,7 +497,7 @@ export function AdminPage() {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
           <form onSubmit={handleCreateManager} className="card">
-            <h2 style={{ margin: '0 0 0.65rem', fontSize: '1.05rem', color: '#14532d' }}>
+            <h2 style={{ margin: '0 0 0.65rem', fontSize: '1.05rem', color: '#123a6d' }}>
               Tạo tài khoản Manager mới
             </h2>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.65rem' }}>

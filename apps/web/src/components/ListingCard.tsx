@@ -24,7 +24,7 @@ export function ListingCard({ listing }: { listing: Listing }) {
           />
         ) : (
           <div style={{ padding: '1rem', textAlign: 'center' }}>
-            <div style={{ fontWeight: 700, color: '#14532d', marginBottom: 4 }}>
+            <div style={{ fontWeight: 700, color: '#123a6d', marginBottom: 4 }}>
               {listing.type === 'wanted' ? 'Tin tìm đồ' : 'Chưa có ảnh hiển thị'}
             </div>
             <div style={{ fontSize: '0.8rem' }}>{listing.categoryName}</div>

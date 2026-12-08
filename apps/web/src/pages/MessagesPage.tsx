@@ -127,7 +127,7 @@ export function MessagesPage() {
 
       <div className="chat-layout">
         <div className="card">
-          <h2 style={{ margin: '0 0 0.65rem', fontSize: '1rem', color: '#14532d' }}>
+          <h2 style={{ margin: '0 0 0.65rem', fontSize: '1rem', color: '#123a6d' }}>
             Hội thoại ({conversations.length})
           </h2>
           {conversations.length === 0 ? (
@@ -143,7 +143,7 @@ export function MessagesPage() {
                 className={`chat-list-item${conv.id === conversationId ? ' active' : ''}`}
               >
                 <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>{conv.counterpartName}</div>
-                <div style={{ fontSize: '0.84rem', color: '#166534', fontWeight: 600 }}>
+                <div style={{ fontSize: '0.84rem', color: '#1b4f91', fontWeight: 600 }}>
                   {conv.listingTitle}
                 </div>
                 <div

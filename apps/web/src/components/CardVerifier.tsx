@@ -164,7 +164,7 @@ export function CardVerifier({ studentId, onVerified, disabled }: CardVerifierPr
 
   return (
     <div className="card-cream" style={{ marginTop: '1rem' }}>
-      <h3 style={{ margin: '0 0 0.35rem', fontSize: '1.02rem', color: '#14532d' }}>
+      <h3 style={{ margin: '0 0 0.35rem', fontSize: '1.02rem', color: '#123a6d' }}>
         Bước 2: Đối chiếu thẻ sinh viên UED (xử lý tại trình duyệt)
       </h3>
       <p className="form-hint" style={{ marginTop: 0 }}>
@@ -345,7 +345,7 @@ export function CardVerifier({ studentId, onVerified, disabled }: CardVerifierPr
 
       {progress && (
         <div style={{ margin: '0.75rem 0' }}>
-          <div className="row-between" style={{ fontSize: '0.84rem', color: '#166534' }}>
+          <div className="row-between" style={{ fontSize: '0.84rem', color: '#1b4f91' }}>
             <span>{progress.status}</span>
             <strong>{progress.percent}%</strong>
           </div>

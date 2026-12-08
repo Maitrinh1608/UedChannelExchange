@@ -182,20 +182,20 @@ export function ListingDetailPage() {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', fontSize: '0.92rem', marginBottom: '1rem' }}>
             <div className="row">
-              <MapPin size={16} color="#166534" />
+              <MapPin size={16} color="#1b4f91" />
               <span>
                 <strong>Khu vực giao nhận:</strong> {listing.pickupArea} (trao đổi điểm hẹn cụ thể trong chat)
               </span>
             </div>
             <div className="row">
-              <Tag size={16} color="#166534" />
+              <Tag size={16} color="#1b4f91" />
               <span>
                 <strong>Danh mục:</strong> {listing.categoryName}
                 {listing.itemCondition ? ` • Tình trạng: ${listing.itemCondition}` : ''}
               </span>
             </div>
             <div className="row">
-              <UserIcon size={16} color="#166534" />
+              <UserIcon size={16} color="#1b4f91" />
               <span>
                 <strong>Người đăng:</strong> {listing.authorName}
               </span>
@@ -204,7 +204,7 @@ export function ListingDetailPage() {
           </div>
 
           <div style={{ borderTop: '1px solid #ede5d4', paddingTop: '0.85rem', marginBottom: '1rem' }}>
-            <h2 style={{ margin: '0 0 0.4rem', fontSize: '1rem', color: '#14532d' }}>Mô tả chi tiết</h2>
+            <h2 style={{ margin: '0 0 0.4rem', fontSize: '1rem', color: '#123a6d' }}>Mô tả chi tiết</h2>
             <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{listing.description}</p>
           </div>
 

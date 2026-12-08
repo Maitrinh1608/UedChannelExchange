@@ -11,10 +11,22 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
+
+function resolveWranglerCli() {
+  const require = createRequire(import.meta.url);
+  const pkgPath = require.resolve('wrangler/package.json');
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  const binRel = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.wrangler;
+  if (!binRel) {
+    throw new Error('Không tìm thấy đường dẫn CLI Wrangler trong node_modules/wrangler/package.json.');
+  }
+  return path.resolve(path.dirname(pkgPath), binRel);
+}
 
 function parseArgs(argv) {
   const args = {};
@@ -142,10 +154,10 @@ ON CONFLICT(student_id) DO UPDATE SET
 
   try {
     const flag = target === 'local' ? '--local' : '--remote';
-    const npxCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+    const wranglerCli = resolveWranglerCli();
     execFileSync(
-      npxCmd,
-      ['wrangler', 'd1', 'execute', 'ued-channel-exchange-db', flag, '--file', tmpFile],
+      process.execPath,
+      [wranglerCli, 'd1', 'execute', 'ued-channel-exchange-db', flag, '--file', tmpFile],
       { stdio: 'inherit' }
     );
     console.log(`Đã tạo/cập nhật tài khoản Admin (${studentId}) trên D1 (${target}).`);
