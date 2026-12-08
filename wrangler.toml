@@ -12,7 +12,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "ued-channel-exchange-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "79af53ed-ce5c-4ef2-9de5-75aeaaad9b71"
 migrations_dir = "apps/api/migrations"
 
 [vars]
