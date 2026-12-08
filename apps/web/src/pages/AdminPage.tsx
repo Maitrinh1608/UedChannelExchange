@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   FolderTree,
+  KeyRound,
   Lock,
   MapPin,
   Plus,
@@ -20,6 +21,7 @@ import {
   type ListingTypeConfig,
   type ManagerAccount,
   type PickupAreaConfig,
+  type PricingRule,
 } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { formatDateTime } from '../lib/format';
@@ -46,10 +48,17 @@ export function AdminPage({ section }: { section: AdminSection }) {
   const [pickupAreas, setPickupAreas] = useState<PickupAreaConfig[]>([]);
   const [managers, setManagers] = useState<ManagerAccount[]>([]);
 
+  const [newTypeName, setNewTypeName] = useState('');
+  const [newTypeRule, setNewTypeRule] = useState<PricingRule>('sell_price');
+  const [newTypeOrder, setNewTypeOrder] = useState('10');
+
   const [newCatName, setNewCatName] = useState('');
   const [newCatOrder, setNewCatOrder] = useState('10');
   const [newAreaName, setNewAreaName] = useState('');
   const [newAreaOrder, setNewAreaOrder] = useState('10');
+
+  const [supportContact, setSupportContact] = useState('');
+  const [savingSupport, setSavingSupport] = useState(false);
 
   const [mgrFullName, setMgrFullName] = useState('');
   const [mgrUsername, setMgrUsername] = useState('');
@@ -63,6 +72,8 @@ export function AdminPage({ section }: { section: AdminSection }) {
   } | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [mgrLockReasons, setMgrLockReasons] = useState<Record<string, string>>({});
+  const [issuedMgrReset, setIssuedMgrReset] = useState<Record<string, { code: string; expiresAt: string }>>({});
+  const [copiedResetId, setCopiedResetId] = useState<string | null>(null);
 
   const loadSection = useCallback(async () => {
     setLoading(true);
@@ -78,8 +89,12 @@ export function AdminPage({ section }: { section: AdminSection }) {
         const res = await api.adminGetPickupAreas();
         setPickupAreas(res.pickupAreas);
       } else {
-        const res = await api.adminGetManagers();
-        setManagers(res.managers);
+        const [mgrRes, supRes] = await Promise.all([
+          api.adminGetManagers(),
+          api.adminGetSupportContact(),
+        ]);
+        setManagers(mgrRes.managers);
+        setSupportContact(supRes.supportContact || '');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không tải được dữ liệu quản trị.');
@@ -96,12 +111,32 @@ export function AdminPage({ section }: { section: AdminSection }) {
     }
   }, [user, loadSection]);
 
+  async function handleAddListingType(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.adminCreateListingType({
+        displayName: newTypeName.trim(),
+        pricingRule: newTypeRule,
+        sortOrder: Number(newTypeOrder) || 10,
+        isActive: true,
+      });
+      setNotice(res.message);
+      setNewTypeName('');
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Thêm loại bài đăng thất bại.');
+    }
+  }
+
   async function saveListingType(lt: ListingTypeConfig) {
     setError(null);
     setNotice(null);
     try {
       const res = await api.adminUpdateListingType(lt.code, {
         displayName: lt.displayName,
+        pricingRule: (lt.listingCount ?? 0) === 0 ? lt.pricingRule : undefined,
         sortOrder: lt.sortOrder,
         isActive: lt.isActive,
       });
@@ -109,6 +144,48 @@ export function AdminPage({ section }: { section: AdminSection }) {
       await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Lưu loại bài đăng thất bại.');
+    }
+  }
+
+  async function deleteListingType(code: string) {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.adminDeleteListingType(code);
+      setNotice(res.message);
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể xóa loại bài đăng.');
+    }
+  }
+
+  async function handleSaveSupportContact(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setSavingSupport(true);
+    try {
+      const res = await api.adminUpdateSupportContact(supportContact.trim());
+      setNotice(res.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Lưu số hỗ trợ thất bại.');
+    } finally {
+      setSavingSupport(false);
+    }
+  }
+
+  async function handleIssueManagerResetCode(managerId: string) {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.adminIssueManagerResetCode(managerId);
+      setIssuedMgrReset((prev) => ({
+        ...prev,
+        [managerId]: { code: res.code, expiresAt: res.expiresAt },
+      }));
+      setNotice(res.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể cấp mã đặt lại mật khẩu.');
     }
   }
 
@@ -289,63 +366,157 @@ export function AdminPage({ section }: { section: AdminSection }) {
       {loading ? (
         <div className="empty-state">Đang tải dữ liệu...</div>
       ) : section === 'listing-types' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          <p className="form-hint" style={{ margin: 0 }}>
-            Giữ cố định 3 mã nghiệp vụ (<code>sell</code>, <code>giveaway</code>, <code>wanted</code>) để bảo toàn quy tắc giá, 0đ và ngân sách.
-          </p>
-          {listingTypes.map((lt) => (
-            <div key={lt.code} className="card">
-              <div className="row" style={{ gap: '0.75rem', alignItems: 'flex-end' }}>
-                <div style={{ minWidth: 90 }}>
-                  <div className="form-label">Mã nội bộ</div>
-                  <code>{lt.code}</code>
-                </div>
-                <div style={{ flex: 1, minWidth: 180 }}>
-                  <label className="form-label">Tên hiển thị</label>
-                  <input
-                    type="text"
-                    className="input"
-                    value={lt.displayName}
-                    onChange={(e) =>
-                      setListingTypes((prev) =>
-                        prev.map((x) => (x.code === lt.code ? { ...x, displayName: e.target.value } : x))
-                      )
-                    }
-                  />
-                </div>
-                <div style={{ width: 90 }}>
-                  <label className="form-label">Thứ tự</label>
-                  <input
-                    type="number"
-                    className="input"
-                    value={lt.sortOrder}
-                    onChange={(e) =>
-                      setListingTypes((prev) =>
-                        prev.map((x) =>
-                          x.code === lt.code ? { ...x, sortOrder: Number(e.target.value) } : x
-                        )
-                      )
-                    }
-                  />
-                </div>
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={lt.isActive}
-                    onChange={(e) =>
-                      setListingTypes((prev) =>
-                        prev.map((x) => (x.code === lt.code ? { ...x, isActive: e.target.checked } : x))
-                      )
-                    }
-                  />
-                  <span>Đang bật</span>
-                </label>
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => saveListingType(lt)}>
-                  <Save size={14} /> Lưu
-                </button>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <form onSubmit={handleAddListingType} className="card-cream">
+            <h2 style={{ margin: '0 0 0.5rem', fontSize: '1rem', color: '#123a6d' }}>
+              Thêm loại bài đăng mới
+            </h2>
+            <div className="row" style={{ gap: '0.65rem', alignItems: 'flex-end' }}>
+              <div style={{ flex: 1, minWidth: 180 }}>
+                <label className="form-label">Tên hiển thị (slug tự sinh)</label>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Ví dụ: Cho mượn tài liệu"
+                  value={newTypeName}
+                  onChange={(e) => setNewTypeName(e.target.value)}
+                  required
+                />
               </div>
+              <div style={{ minWidth: 185 }}>
+                <label className="form-label">Quy tắc giá</label>
+                <select
+                  className="select"
+                  value={newTypeRule}
+                  onChange={(e) => setNewTypeRule(e.target.value as PricingRule)}
+                >
+                  <option value="sell_price">Giá bán (nhập giá &gt; 0đ)</option>
+                  <option value="free_zero">Tặng miễn phí 0đ</option>
+                  <option value="wanted_budget">Ngân sách tìm đồ</option>
+                </select>
+              </div>
+              <div style={{ width: 90 }}>
+                <label className="form-label">Thứ tự</label>
+                <input
+                  type="number"
+                  className="input"
+                  value={newTypeOrder}
+                  onChange={(e) => setNewTypeOrder(e.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn btn-primary btn-sm">
+                <Plus size={15} /> Thêm
+              </button>
             </div>
-          ))}
+          </form>
+
+          {listingTypes.map((lt) => {
+            const hasListings = (lt.listingCount ?? 0) > 0;
+            return (
+              <div key={lt.code} className="card">
+                <div className="row" style={{ gap: '0.75rem', alignItems: 'flex-end' }}>
+                  <div style={{ minWidth: 110 }}>
+                    <div className="form-label">
+                      Mã <span className="form-hint">({lt.listingCount ?? 0} bài)</span>
+                    </div>
+                    <code>{lt.code}</code>
+                  </div>
+                  <div style={{ flex: 1, minWidth: 180 }}>
+                    <label className="form-label">Tên hiển thị</label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={lt.displayName}
+                      onChange={(e) =>
+                        setListingTypes((prev) =>
+                          prev.map((x) =>
+                            x.code === lt.code ? { ...x, displayName: e.target.value } : x
+                          )
+                        )
+                      }
+                    />
+                  </div>
+                  <div style={{ minWidth: 185 }}>
+                    <label className="form-label">
+                      Quy tắc giá {hasListings && <span className="form-hint">(đã khóa)</span>}
+                    </label>
+                    <select
+                      className="select"
+                      value={lt.pricingRule}
+                      disabled={hasListings}
+                      title={
+                        hasListings
+                          ? 'Loại bài đã có bài đăng tham chiếu nên khóa chỉnh sửa quy tắc giá'
+                          : 'Chọn quy tắc giá'
+                      }
+                      onChange={(e) =>
+                        setListingTypes((prev) =>
+                          prev.map((x) =>
+                            x.code === lt.code
+                              ? { ...x, pricingRule: e.target.value as PricingRule }
+                              : x
+                          )
+                        )
+                      }
+                    >
+                      <option value="sell_price">Giá bán</option>
+                      <option value="free_zero">Tặng miễn phí 0đ</option>
+                      <option value="wanted_budget">Ngân sách tìm đồ</option>
+                    </select>
+                  </div>
+                  <div style={{ width: 85 }}>
+                    <label className="form-label">Thứ tự</label>
+                    <input
+                      type="number"
+                      className="input"
+                      value={lt.sortOrder}
+                      onChange={(e) =>
+                        setListingTypes((prev) =>
+                          prev.map((x) =>
+                            x.code === lt.code ? { ...x, sortOrder: Number(e.target.value) } : x
+                          )
+                        )
+                      }
+                    />
+                  </div>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={lt.isActive}
+                      onChange={(e) =>
+                        setListingTypes((prev) =>
+                          prev.map((x) =>
+                            x.code === lt.code ? { ...x, isActive: e.target.checked } : x
+                          )
+                        )
+                      }
+                    />
+                    <span>Đang bật</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => saveListingType(lt)}
+                  >
+                    <Save size={14} /> Lưu
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={hasListings}
+                    title={
+                      hasListings
+                        ? 'Đã có bài đăng tham chiếu — hãy tắt hiển thị thay vì xóa'
+                        : 'Xóa loại bài đăng'
+                    }
+                    onClick={() => deleteListingType(lt.code)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : section === 'categories' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
@@ -527,6 +698,25 @@ export function AdminPage({ section }: { section: AdminSection }) {
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+          <form onSubmit={handleSaveSupportContact} className="card-cream row" style={{ alignItems: 'flex-end' }}>
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <label className="form-label" htmlFor="admin-support-contact">
+                Zalo / SĐT hỗ trợ Quên mật khẩu (hiển thị cho người dùng trong modal Quên mật khẩu)
+              </label>
+              <input
+                id="admin-support-contact"
+                type="text"
+                className="input"
+                placeholder="Để trống nếu chưa cấu hình số hỗ trợ công khai"
+                value={supportContact}
+                onChange={(e) => setSupportContact(e.target.value)}
+              />
+            </div>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={savingSupport}>
+              <Save size={14} /> {savingSupport ? 'Đang lưu...' : 'Lưu số hỗ trợ'}
+            </button>
+          </form>
+
           <form onSubmit={handleCreateManager} className="card">
             <h2 style={{ margin: '0 0 0.35rem', fontSize: '1.05rem', color: '#123a6d' }}>
               Tạo tài khoản Manager mới
@@ -668,21 +858,63 @@ export function AdminPage({ section }: { section: AdminSection }) {
                       />
                     </div>
                   )}
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${m.isLocked ? 'btn-primary' : 'btn-danger'}`}
-                    onClick={() => handleToggleManagerLock(m)}
-                  >
-                    {m.isLocked ? (
-                      <>
-                        <Unlock size={14} /> Mở khóa Manager
-                      </>
-                    ) : (
-                      <>
-                        <Lock size={14} /> Khóa Manager
-                      </>
-                    )}
-                  </button>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${m.isLocked ? 'btn-primary' : 'btn-danger'}`}
+                      onClick={() => handleToggleManagerLock(m)}
+                    >
+                      {m.isLocked ? (
+                        <>
+                          <Unlock size={14} /> Mở khóa Manager
+                        </>
+                      ) : (
+                        <>
+                          <Lock size={14} /> Khóa Manager
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => handleIssueManagerResetCode(m.id)}
+                    >
+                      <KeyRound size={14} /> Cấp mã đặt lại mật khẩu
+                    </button>
+                  </div>
+
+                  {issuedMgrReset[m.id] && (
+                    <div className="alert alert-info" style={{ marginTop: '0.65rem', marginBottom: 0 }}>
+                      <div>
+                        <strong>Mã 6 số đặt lại mật khẩu</strong> (hiệu lực đến{' '}
+                        {formatDateTime(issuedMgrReset[m.id].expiresAt)}, dùng 1 lần):
+                      </div>
+                      <div className="code-copy-box">
+                        <strong style={{ fontSize: '1.15rem', letterSpacing: '0.15em' }}>
+                          {issuedMgrReset[m.id].code}
+                        </strong>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={async () => {
+                            await navigator.clipboard.writeText(issuedMgrReset[m.id].code).catch(() => undefined);
+                            setCopiedResetId(m.id);
+                            window.setTimeout(() => setCopiedResetId(null), 2000);
+                          }}
+                        >
+                          {copiedResetId === m.id ? (
+                            <>
+                              <Check size={14} /> Đã sao chép
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={14} /> Sao chép
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             ))

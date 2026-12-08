@@ -1,3 +1,5 @@
+import type { PricingRule } from './api';
+
 export function formatVnd(amount: number | null | undefined): string {
   if (amount == null) return 'Thỏa thuận';
   if (amount === 0) return '0đ';
@@ -17,7 +19,15 @@ export function formatDateTime(iso: string | null | undefined): string {
   });
 }
 
-export function getListingTypeLabel(type: 'sell' | 'giveaway' | 'wanted'): string {
+export function inferPricingRule(type: string, pricingRule?: PricingRule): PricingRule {
+  if (pricingRule) return pricingRule;
+  if (type === 'giveaway') return 'free_zero';
+  if (type === 'wanted') return 'wanted_budget';
+  return 'sell_price';
+}
+
+export function getListingTypeLabel(type: string, typeName?: string): string {
+  if (typeName) return typeName;
   switch (type) {
     case 'sell':
       return 'Bán thanh lý';
@@ -25,20 +35,24 @@ export function getListingTypeLabel(type: 'sell' | 'giveaway' | 'wanted'): strin
       return 'Tặng 0đ';
     case 'wanted':
       return 'Tìm đồ';
+    default:
+      return type;
   }
 }
 
 export function getFulfillmentLabel(
   status: 'available' | 'reserved' | 'completed',
-  type: 'sell' | 'giveaway' | 'wanted'
+  type: string,
+  pricingRule?: PricingRule
 ): string {
+  const isWanted = inferPricingRule(type, pricingRule) === 'wanted_budget';
   if (status === 'available') {
-    return type === 'wanted' ? 'Đang tìm' : 'Còn đồ';
+    return isWanted ? 'Đang tìm' : 'Còn đồ';
   }
   if (status === 'reserved') {
     return 'Đã hẹn';
   }
-  return type === 'wanted' ? 'Đã tìm được' : 'Đã giao';
+  return isWanted ? 'Đã tìm được' : 'Đã giao';
 }
 
 export function getModerationLabel(status: 'pending' | 'approved' | 'rejected'): string {

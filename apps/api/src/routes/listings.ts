@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import type { AppContextEnv } from '../types';
+import type { AppContextEnv, PricingRule } from '../types';
 import { requireAuth, requireStudent } from '../lib/auth';
 import { generateId } from '../lib/crypto';
 import { fulfillmentUpdateSchema, listingInputSchema } from '../lib/validation';
@@ -10,7 +10,9 @@ interface ListingRow {
   id: string;
   author_id: string;
   author_name: string;
-  type: 'sell' | 'giveaway' | 'wanted';
+  type: string;
+  type_name: string | null;
+  pricing_rule: PricingRule | null;
   title: string;
   category_id: string;
   category_name: string;
@@ -69,6 +71,8 @@ async function hydrateListings(db: D1Database, rows: ListingRow[]) {
     authorId: r.author_id,
     authorName: r.author_name,
     type: r.type,
+    typeName: r.type_name || r.type,
+    pricingRule: r.pricing_rule || (r.type === 'giveaway' ? 'free_zero' : r.type === 'wanted' ? 'wanted_budget' : 'sell_price'),
     title: r.title,
     categoryId: r.category_id,
     categoryName: r.category_name,
@@ -105,22 +109,32 @@ listingRoutes.get('/categories', async (c) => {
 });
 
 listingRoutes.get('/config', async (c) => {
-  const [typesRes, catsRes, areasRes] = await Promise.all([
+  const [typesRes, catsRes, areasRes, supportRow] = await Promise.all([
     c.env.DB.prepare(
-      'SELECT code, display_name, sort_order, is_active FROM listing_types ORDER BY sort_order ASC'
-    ).all<{ code: 'sell' | 'giveaway' | 'wanted'; display_name: string; sort_order: number; is_active: number }>(),
+      'SELECT code, display_name, pricing_rule, sort_order, is_active FROM listing_types ORDER BY sort_order ASC'
+    ).all<{
+      code: string;
+      display_name: string;
+      pricing_rule: PricingRule;
+      sort_order: number;
+      is_active: number;
+    }>(),
     c.env.DB.prepare(
       'SELECT id, slug, name, sort_order, is_active FROM categories ORDER BY sort_order ASC, name ASC'
     ).all<{ id: string; slug: string; name: string; sort_order: number; is_active: number }>(),
     c.env.DB.prepare(
       'SELECT id, name, sort_order, is_active FROM pickup_areas ORDER BY sort_order ASC, name ASC'
     ).all<{ id: string; name: string; sort_order: number; is_active: number }>(),
+    c.env.DB.prepare('SELECT value FROM system_settings WHERE key = ?')
+      .bind('support_contact')
+      .first<{ value: string }>(),
   ]);
 
   return c.json({
     listingTypes: (typesRes.results || []).map((t) => ({
       code: t.code,
       displayName: t.display_name,
+      pricingRule: t.pricing_rule,
       sortOrder: t.sort_order,
       isActive: t.is_active === 1,
     })),
@@ -137,6 +151,7 @@ listingRoutes.get('/config', async (c) => {
       sortOrder: a.sort_order,
       isActive: a.is_active === 1,
     })),
+    supportContact: supportRow?.value || '',
   });
 });
 
@@ -157,7 +172,7 @@ listingRoutes.get('/listings', async (c) => {
     const like = `%${q}%`;
     binds.push(like, like);
   }
-  if (type && ['sell', 'giveaway', 'wanted'].includes(type)) {
+  if (type) {
     where.push('l.type = ?');
     binds.push(type);
   }
@@ -189,13 +204,16 @@ listingRoutes.get('/listings', async (c) => {
   }
 
   const sql = `
-    SELECT l.id, l.author_id, u.full_name AS author_name, l.type, l.title,
+    SELECT l.id, l.author_id, u.full_name AS author_name, l.type,
+           lt.display_name AS type_name, lt.pricing_rule AS pricing_rule,
+           l.title,
            l.category_id, cat.name AS category_name, l.description, l.item_condition,
            l.pickup_area, l.price, l.budget, l.moderation_status, l.fulfillment_status,
            NULL AS rejection_reason, l.reviewed_at, l.is_demo, l.created_at, l.updated_at
     FROM listings l
     JOIN users u ON u.id = l.author_id
     JOIN categories cat ON cat.id = l.category_id
+    LEFT JOIN listing_types lt ON lt.code = l.type
     WHERE ${where.join(' AND ')}
     ORDER BY l.created_at DESC
     LIMIT 60
@@ -209,13 +227,16 @@ listingRoutes.get('/listings', async (c) => {
 listingRoutes.get('/listings/mine', requireAuth, async (c) => {
   const user = c.get('user')!;
   const result = await c.env.DB.prepare(
-    `SELECT l.id, l.author_id, u.full_name AS author_name, l.type, l.title,
+    `SELECT l.id, l.author_id, u.full_name AS author_name, l.type,
+            lt.display_name AS type_name, lt.pricing_rule AS pricing_rule,
+            l.title,
             l.category_id, cat.name AS category_name, l.description, l.item_condition,
             l.pickup_area, l.price, l.budget, l.moderation_status, l.fulfillment_status,
             l.rejection_reason, l.reviewed_at, l.is_demo, l.created_at, l.updated_at
      FROM listings l
      JOIN users u ON u.id = l.author_id
      JOIN categories cat ON cat.id = l.category_id
+     LEFT JOIN listing_types lt ON lt.code = l.type
      WHERE l.author_id = ?
      ORDER BY l.updated_at DESC`
   )
@@ -231,13 +252,16 @@ listingRoutes.get('/listings/:id', async (c) => {
   const user = c.get('user');
 
   const row = await c.env.DB.prepare(
-    `SELECT l.id, l.author_id, u.full_name AS author_name, l.type, l.title,
+    `SELECT l.id, l.author_id, u.full_name AS author_name, l.type,
+            lt.display_name AS type_name, lt.pricing_rule AS pricing_rule,
+            l.title,
             l.category_id, cat.name AS category_name, l.description, l.item_condition,
             l.pickup_area, l.price, l.budget, l.moderation_status, l.fulfillment_status,
             l.rejection_reason, l.reviewed_at, l.is_demo, l.created_at, l.updated_at
      FROM listings l
      JOIN users u ON u.id = l.author_id
      JOIN categories cat ON cat.id = l.category_id
+     LEFT JOIN listing_types lt ON lt.code = l.type
      WHERE l.id = ?`
   )
     .bind(id)
@@ -265,25 +289,52 @@ listingRoutes.get('/listings/:id', async (c) => {
 
 async function checkConfigForListing(
   db: D1Database,
-  data: { type: string; categoryId: string; pickupArea: string },
+  data: {
+    type: string;
+    categoryId: string;
+    pickupArea: string;
+    price?: number | null;
+    itemCondition?: string | null;
+    attachmentIds: string[];
+  },
   current: { type: string; categoryId: string; pickupArea: string } | null
-): Promise<string | null> {
+): Promise<{ error: string | null; pricingRule?: PricingRule }> {
   const typeRow = await db
-    .prepare('SELECT code, is_active FROM listing_types WHERE code = ?')
+    .prepare('SELECT code, pricing_rule, is_active FROM listing_types WHERE code = ?')
     .bind(data.type)
-    .first<{ code: string; is_active: number }>();
-  if (!typeRow) return 'Loại bài đăng không hợp lệ.';
+    .first<{ code: string; pricing_rule: PricingRule; is_active: number }>();
+  if (!typeRow) return { error: 'Loại bài đăng không hợp lệ.' };
   if (typeRow.is_active !== 1 && current?.type !== data.type) {
-    return 'Loại bài đăng này hiện đang tạm tắt.';
+    return { error: 'Loại bài đăng này hiện đang tạm tắt.' };
+  }
+
+  // Kiểm tra quy tắc giá/ảnh theo pricing_rule (không hardcode theo tên hiển thị)
+  if (typeRow.pricing_rule === 'sell_price') {
+    if (data.price == null || data.price <= 0) {
+      return { error: 'Loại bài có giá bán cần nhập giá lớn hơn 0đ.' };
+    }
+    if (!data.itemCondition) {
+      return { error: 'Vui lòng chọn tình trạng món đồ.' };
+    }
+    if (data.attachmentIds.length < 1) {
+      return { error: 'Bài đăng loại này cần ít nhất 1 ảnh món đồ.' };
+    }
+  } else if (typeRow.pricing_rule === 'free_zero') {
+    if (!data.itemCondition) {
+      return { error: 'Vui lòng chọn tình trạng món đồ.' };
+    }
+    if (data.attachmentIds.length < 1) {
+      return { error: 'Bài đăng tặng 0đ cần ít nhất 1 ảnh món đồ.' };
+    }
   }
 
   const category = await db
     .prepare('SELECT id, is_active FROM categories WHERE id = ?')
     .bind(data.categoryId)
     .first<{ id: string; is_active: number }>();
-  if (!category) return 'Danh mục không tồn tại.';
+  if (!category) return { error: 'Danh mục không tồn tại.' };
   if (category.is_active !== 1 && current?.categoryId !== data.categoryId) {
-    return 'Danh mục này hiện đang tạm tắt.';
+    return { error: 'Danh mục này hiện đang tạm tắt.' };
   }
 
   const areaRow = await db
@@ -291,11 +342,11 @@ async function checkConfigForListing(
     .bind(data.pickupArea)
     .first<{ id: string; is_active: number }>();
   const keepsOldArea = current?.pickupArea === data.pickupArea;
-  if (!areaRow && !keepsOldArea) return 'Khu vực giao nhận không tồn tại.';
+  if (!areaRow && !keepsOldArea) return { error: 'Khu vực giao nhận không tồn tại.' };
   if (areaRow && areaRow.is_active !== 1 && !keepsOldArea) {
-    return 'Khu vực giao nhận này hiện đang tạm tắt.';
+    return { error: 'Khu vực giao nhận này hiện đang tạm tắt.' };
   }
-  return null;
+  return { error: null, pricingRule: typeRow.pricing_rule };
 }
 
 async function verifyListingAttachments(
@@ -346,9 +397,9 @@ listingRoutes.post('/listings', requireStudent, async (c) => {
   }
 
   const data = parsed.data;
-  const configError = await checkConfigForListing(c.env.DB, data, null);
-  if (configError) {
-    return c.json({ error: configError }, 400);
+  const cfgCheck = await checkConfigForListing(c.env.DB, data, null);
+  if (cfgCheck.error) {
+    return c.json({ error: cfgCheck.error }, 400);
   }
 
   const attError = await verifyListingAttachments(c.env.DB, data.attachmentIds, user.id, null);
@@ -358,9 +409,10 @@ listingRoutes.post('/listings', requireStudent, async (c) => {
 
   const id = generateId();
   const nowIso = new Date().toISOString();
-  const price = data.type === 'giveaway' ? 0 : data.type === 'sell' ? data.price ?? 0 : null;
-  const budget = data.type === 'wanted' ? data.budget ?? null : null;
-  const condition = data.type === 'wanted' ? null : data.itemCondition ?? null;
+  const rule = cfgCheck.pricingRule!;
+  const price = rule === 'free_zero' ? 0 : rule === 'sell_price' ? data.price ?? 0 : null;
+  const budget = rule === 'wanted_budget' ? data.budget ?? null : null;
+  const condition = rule === 'wanted_budget' ? null : data.itemCondition ?? null;
 
   await c.env.DB.prepare(
     `INSERT INTO listings (
@@ -432,13 +484,13 @@ listingRoutes.put('/listings/:id', requireAuth, async (c) => {
   const data = parsed.data;
 
   // Cấu hình đã tắt vẫn được giữ nếu bài cũ đang dùng; chỉ chặn khi đổi sang lựa chọn đang tắt hoặc không tồn tại.
-  const configError = await checkConfigForListing(c.env.DB, data, {
+  const cfgCheck = await checkConfigForListing(c.env.DB, data, {
     type: existing.type,
     categoryId: existing.category_id,
     pickupArea: existing.pickup_area,
   });
-  if (configError) {
-    return c.json({ error: configError }, 400);
+  if (cfgCheck.error) {
+    return c.json({ error: cfgCheck.error }, 400);
   }
 
   const attError = await verifyListingAttachments(c.env.DB, data.attachmentIds, user.id, id);
@@ -447,9 +499,10 @@ listingRoutes.put('/listings/:id', requireAuth, async (c) => {
   }
 
   const nowIso = new Date().toISOString();
-  const price = data.type === 'giveaway' ? 0 : data.type === 'sell' ? data.price ?? 0 : null;
-  const budget = data.type === 'wanted' ? data.budget ?? null : null;
-  const condition = data.type === 'wanted' ? null : data.itemCondition ?? null;
+  const rule = cfgCheck.pricingRule!;
+  const price = rule === 'free_zero' ? 0 : rule === 'sell_price' ? data.price ?? 0 : null;
+  const budget = rule === 'wanted_budget' ? data.budget ?? null : null;
+  const condition = rule === 'wanted_budget' ? null : data.itemCondition ?? null;
 
   // Khi chủ bài sửa nội dung (kể cả bài đã duyệt hoặc bị từ chối), đưa về Chờ duyệt
   await c.env.DB.prepare(

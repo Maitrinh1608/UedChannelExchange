@@ -1,3 +1,5 @@
+export type PricingRule = 'sell_price' | 'free_zero' | 'wanted_budget';
+
 export interface Env {
   DB: D1Database;
   ASSETS?: Fetcher;
@@ -7,6 +9,7 @@ export interface Env {
   SUPABASE_LISTING_BUCKET?: string;
   SUPABASE_EVIDENCE_BUCKET?: string;
   LOCAL_STORAGE_FALLBACK?: string;
+  RESET_CODE_SECRET?: string;
 }
 
 export interface AuthUser {

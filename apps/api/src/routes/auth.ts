@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import type { AppContextEnv } from '../types';
-import { generateId, hashPassword, verifyPassword } from '../lib/crypto';
+import { generateId, generateSessionToken, hashPassword, sha256Hex, verifyPassword } from '../lib/crypto';
+import { hashResetCode } from '../lib/reset-code';
 import {
   checkLoginRateLimit,
   clearFailedLogins,
@@ -334,6 +336,157 @@ authRoutes.put('/password', requireAuth, async (c) => {
     .run();
 
   return c.json({ message: 'Đã đổi mật khẩu thành công.' });
+});
+
+const verifyResetCodeSchema = z.object({
+  identifier: z.string().trim().min(1, 'Vui lòng nhập mã sinh viên hoặc tên đăng nhập').max(40),
+  code: z.string().trim().regex(/^\d{6}$/, 'Mã đặt lại phải gồm đúng 6 chữ số'),
+});
+
+const confirmResetPasswordSchema = z
+  .object({
+    resetToken: z.string().trim().min(16, 'Phiên đặt lại mật khẩu không hợp lệ'),
+    newPassword: z.string().min(8, 'Mật khẩu mới cần ít nhất 8 ký tự').max(128),
+    confirmPassword: z.string(),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: 'Xác nhận mật khẩu mới không khớp',
+    path: ['confirmPassword'],
+  });
+
+const GENERIC_RESET_ERROR =
+  'Thông tin tài khoản hoặc mã 6 số không đúng, đã hết hạn hoặc vượt quá số lần thử.';
+
+authRoutes.post('/reset-password/verify', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = verifyResetCodeSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || GENERIC_RESET_ERROR }, 400);
+  }
+
+  const { identifier, code } = parsed.data;
+  const userRow = await c.env.DB.prepare(
+    `SELECT id, role FROM users WHERE student_id = ? OR username = ?`
+  )
+    .bind(identifier, identifier)
+    .first<{ id: string; role: string }>();
+
+  if (!userRow || userRow.role === 'admin') {
+    return c.json({ error: GENERIC_RESET_ERROR }, 400);
+  }
+
+  const codeRow = await c.env.DB.prepare(
+    `SELECT id, code_hash, failed_attempts, expires_at
+     FROM password_reset_codes
+     WHERE user_id = ? AND used_at IS NULL AND revoked_at IS NULL
+     ORDER BY created_at DESC
+     LIMIT 1`
+  )
+    .bind(userRow.id)
+    .first<{ id: string; code_hash: string; failed_attempts: number; expires_at: string }>();
+
+  const nowIso = new Date().toISOString();
+  if (!codeRow || codeRow.expires_at <= nowIso || codeRow.failed_attempts >= 5) {
+    if (codeRow && codeRow.failed_attempts >= 5) {
+      await c.env.DB.prepare('UPDATE password_reset_codes SET revoked_at = ? WHERE id = ?')
+        .bind(nowIso, codeRow.id)
+        .run();
+    }
+    return c.json({ error: GENERIC_RESET_ERROR }, 400);
+  }
+
+  const expectedHash = await hashResetCode(c.env, userRow.id, codeRow.id, code);
+  if (expectedHash !== codeRow.code_hash) {
+    const nextAttempts = codeRow.failed_attempts + 1;
+    await c.env.DB.prepare(
+      `UPDATE password_reset_codes
+       SET failed_attempts = ?, revoked_at = CASE WHEN ? >= 5 THEN ? ELSE revoked_at END
+       WHERE id = ?`
+    )
+      .bind(nextAttempts, nextAttempts, nowIso, codeRow.id)
+      .run();
+    return c.json({ error: GENERIC_RESET_ERROR }, 400);
+  }
+
+  // Cấp phiên ngắn hạn (5 phút) chỉ dành riêng cho bước đặt lại mật khẩu
+  const resetToken = generateSessionToken();
+  const tokenHash = await sha256Hex(resetToken);
+  const tokenExpiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+
+  await c.env.DB.prepare(
+    `INSERT INTO password_reset_tokens (id, user_id, code_id, token_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+    .bind(generateId(), userRow.id, codeRow.id, tokenHash, tokenExpiresAt, nowIso)
+    .run();
+
+  return c.json({ resetToken });
+});
+
+authRoutes.post('/reset-password/confirm', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = confirmResetPasswordSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu đặt lại mật khẩu không hợp lệ.' }, 400);
+  }
+
+  const tokenHash = await sha256Hex(parsed.data.resetToken);
+  const nowIso = new Date().toISOString();
+
+  const tokenRow = await c.env.DB.prepare(
+    `SELECT t.id AS token_id, t.user_id, t.code_id, t.expires_at,
+            c.used_at AS code_used_at, c.revoked_at AS code_revoked_at
+     FROM password_reset_tokens t
+     JOIN password_reset_codes c ON c.id = t.code_id
+     WHERE t.token_hash = ? AND t.used_at IS NULL`
+  )
+    .bind(tokenHash)
+    .first<{
+      token_id: string;
+      user_id: string;
+      code_id: string;
+      expires_at: string;
+      code_used_at: string | null;
+      code_revoked_at: string | null;
+    }>();
+
+  if (
+    !tokenRow ||
+    tokenRow.expires_at <= nowIso ||
+    tokenRow.code_used_at !== null ||
+    tokenRow.code_revoked_at !== null
+  ) {
+    return c.json({ error: 'Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Vui lòng thực hiện lại.' }, 400);
+  }
+
+  const nextHash = await hashPassword(parsed.data.newPassword);
+
+  await c.env.DB.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
+    .bind(nextHash, nowIso, tokenRow.user_id)
+    .run();
+
+  await c.env.DB.prepare('UPDATE password_reset_tokens SET used_at = ? WHERE id = ?')
+    .bind(nowIso, tokenRow.token_id)
+    .run();
+
+  await c.env.DB.prepare('UPDATE password_reset_codes SET used_at = ? WHERE id = ?')
+    .bind(nowIso, tokenRow.code_id)
+    .run();
+
+  // Vô hiệu mọi mã đặt lại còn hiệu lực khác và thu hồi toàn bộ phiên đăng nhập cũ
+  await c.env.DB.prepare(
+    `UPDATE password_reset_codes SET revoked_at = ? WHERE user_id = ? AND used_at IS NULL AND revoked_at IS NULL`
+  )
+    .bind(nowIso, tokenRow.user_id)
+    .run();
+
+  await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?')
+    .bind(tokenRow.user_id)
+    .run();
+
+  return c.json({
+    message: 'Đã đặt lại mật khẩu thành công. Vui lòng đăng nhập bằng mật khẩu mới.',
+  });
 });
 
 authRoutes.post('/logout', async (c) => {

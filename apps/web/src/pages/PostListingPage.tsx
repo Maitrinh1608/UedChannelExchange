@@ -5,6 +5,7 @@ import { api, type AttachmentItem, type Category, type ListingTypeConfig, type P
 import { FILE_LIMITS, ITEM_CONDITIONS } from '../lib/constants';
 import { useAuth } from '../context/AuthContext';
 import { StudentRoleNotice } from '../components/StudentRoleGuard';
+import { inferPricingRule } from '../lib/format';
 
 export function PostListingPage() {
   const { id: editId } = useParams<{ id: string }>();
@@ -13,13 +14,13 @@ export function PostListingPage() {
   const navigate = useNavigate();
 
   const [listingTypes, setListingTypes] = useState<ListingTypeConfig[]>([
-    { code: 'sell', displayName: 'Bán thanh lý', sortOrder: 1, isActive: true },
-    { code: 'giveaway', displayName: 'Tặng 0đ', sortOrder: 2, isActive: true },
-    { code: 'wanted', displayName: 'Tìm đồ', sortOrder: 3, isActive: true },
+    { code: 'sell', displayName: 'Bán thanh lý', pricingRule: 'sell_price', sortOrder: 1, isActive: true },
+    { code: 'giveaway', displayName: 'Tặng 0đ', pricingRule: 'free_zero', sortOrder: 2, isActive: true },
+    { code: 'wanted', displayName: 'Tìm đồ', pricingRule: 'wanted_budget', sortOrder: 3, isActive: true },
   ]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [pickupAreas, setPickupAreas] = useState<PickupAreaConfig[]>([]);
-  const [type, setType] = useState<'sell' | 'giveaway' | 'wanted'>('sell');
+  const [type, setType] = useState<string>('sell');
   const [title, setTitle] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [description, setDescription] = useState('');
@@ -116,30 +117,33 @@ export function PostListingPage() {
     }
   }
 
+  const selectedTypeObj = listingTypes.find((lt) => lt.code === type);
+  const activeRule = inferPricingRule(type, selectedTypeObj?.pricingRule);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
 
-    if ((type === 'sell' || type === 'giveaway') && images.length < 1) {
-      setError('Bài đăng Bán thanh lý hoặc Tặng 0đ cần ít nhất 1 ảnh món đồ.');
+    if ((activeRule === 'sell_price' || activeRule === 'free_zero') && images.length < 1) {
+      setError('Bài đăng loại này cần ít nhất 1 ảnh món đồ.');
       return;
     }
 
-    const parsedPrice = type === 'sell' ? Number(price) : type === 'giveaway' ? 0 : null;
-    if (type === 'sell' && (!Number.isFinite(parsedPrice) || (parsedPrice ?? 0) <= 0)) {
+    const parsedPrice = activeRule === 'sell_price' ? Number(price) : activeRule === 'free_zero' ? 0 : null;
+    if (activeRule === 'sell_price' && (!Number.isFinite(parsedPrice) || (parsedPrice ?? 0) <= 0)) {
       setError('Vui lòng nhập giá bán lớn hơn 0đ.');
       return;
     }
 
     const parsedBudget =
-      type === 'wanted' && budget.trim() !== '' ? Number(budget) : null;
+      activeRule === 'wanted_budget' && budget.trim() !== '' ? Number(budget) : null;
 
     const payload = {
       type,
       title: title.trim(),
       categoryId,
       description: description.trim(),
-      itemCondition: type === 'wanted' ? null : itemCondition,
+      itemCondition: activeRule === 'wanted_budget' ? null : itemCondition,
       pickupArea,
       price: parsedPrice,
       budget: parsedBudget,
@@ -201,14 +205,14 @@ export function PostListingPage() {
 
           <div className="form-group">
             <label className="form-label" htmlFor="post-title">
-              {type === 'wanted' ? 'Tên món đồ cần tìm' : 'Tiêu đề bài đăng'}
+              {activeRule === 'wanted_budget' ? 'Tên món đồ cần tìm' : 'Tiêu đề bài đăng'}
             </label>
             <input
               id="post-title"
               type="text"
               className="input"
               placeholder={
-                type === 'wanted'
+                activeRule === 'wanted_budget'
                   ? 'Ví dụ: Cần tìm quạt đứng mini còn chạy tốt'
                   : 'Ví dụ: Thanh lý bàn học gấp gọn còn mới'
               }
@@ -240,7 +244,7 @@ export function PostListingPage() {
             </select>
           </div>
 
-          {type !== 'wanted' && (
+          {activeRule !== 'wanted_budget' && (
             <div className="form-group">
               <label className="form-label" htmlFor="post-condition">
                 Tình trạng món đồ
@@ -260,7 +264,7 @@ export function PostListingPage() {
             </div>
           )}
 
-          {type === 'sell' && (
+          {activeRule === 'sell_price' && (
             <div className="form-group">
               <label className="form-label" htmlFor="post-price">
                 Giá thanh lý (VNĐ)
@@ -279,13 +283,13 @@ export function PostListingPage() {
             </div>
           )}
 
-          {type === 'giveaway' && (
+          {activeRule === 'free_zero' && (
             <div className="alert alert-info">
-              Bài đăng Tặng 0đ sẽ tự động hiển thị mức giá <strong>0đ</strong>.
+              Loại bài này sẽ tự động hiển thị mức giá <strong>0đ</strong>.
             </div>
           )}
 
-          {type === 'wanted' && (
+          {activeRule === 'wanted_budget' && (
             <div className="form-group">
               <label className="form-label" htmlFor="post-budget">
                 Ngân sách dự kiến (VNĐ – không bắt buộc)
@@ -344,7 +348,7 @@ export function PostListingPage() {
 
           <div className="form-group">
             <label className="form-label">
-              Ảnh món đồ {type === 'wanted' ? '(tùy chọn)' : '(bắt buộc ít nhất 1 ảnh)'} – tối đa{' '}
+              Ảnh món đồ {activeRule === 'wanted_budget' ? '(tùy chọn)' : '(bắt buộc ít nhất 1 ảnh)'} – tối đa{' '}
               {FILE_LIMITS.LISTING_MAX_COUNT} ảnh, mỗi ảnh ≤ 2 MB
             </label>
 

@@ -6,11 +6,13 @@ import {
   formatVnd,
   getFulfillmentLabel,
   getListingTypeLabel,
+  inferPricingRule,
 } from '../lib/format';
 
 export function ListingCard({ listing }: { listing: Listing }) {
   const thumb = listing.images[0]?.url;
   const [imgFailed, setImgFailed] = useState(false);
+  const rule = inferPricingRule(listing.type, listing.pricingRule);
 
   return (
     <Link to={`/listings/${listing.id}`} className="listing-card">
@@ -25,7 +27,7 @@ export function ListingCard({ listing }: { listing: Listing }) {
         ) : (
           <div style={{ padding: '1rem', textAlign: 'center' }}>
             <div style={{ fontWeight: 700, color: '#123a6d', marginBottom: 4 }}>
-              {listing.type === 'wanted' ? 'Tin tìm đồ' : 'Chưa có ảnh hiển thị'}
+              {rule === 'wanted_budget' ? 'Tin tìm đồ' : 'Chưa có ảnh hiển thị'}
             </div>
             <div style={{ fontSize: '0.8rem' }}>{listing.categoryName}</div>
           </div>
@@ -34,20 +36,20 @@ export function ListingCard({ listing }: { listing: Listing }) {
 
       <div className="listing-body">
         <div className="row" style={{ gap: '0.35rem' }}>
-          <span className={`badge badge-${listing.type}`}>
-            {getListingTypeLabel(listing.type)}
+          <span className={`badge badge-${rule === 'free_zero' ? 'giveaway' : rule === 'wanted_budget' ? 'wanted' : 'sell'}`}>
+            {getListingTypeLabel(listing.type, listing.typeName)}
           </span>
           <span className={`badge badge-${listing.fulfillmentStatus}`}>
-            {getFulfillmentLabel(listing.fulfillmentStatus, listing.type)}
+            {getFulfillmentLabel(listing.fulfillmentStatus, listing.type, rule)}
           </span>
         </div>
 
         <h3 className="listing-title">{listing.title}</h3>
 
         <div className="listing-price">
-          {listing.type === 'giveaway'
+          {rule === 'free_zero'
             ? '0đ (Tặng miễn phí)'
-            : listing.type === 'sell'
+            : rule === 'sell_price'
               ? formatVnd(listing.price)
               : listing.budget
                 ? `Ngân sách: ${formatVnd(listing.budget)}`

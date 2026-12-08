@@ -10,6 +10,7 @@ import {
   getFulfillmentLabel,
   getListingTypeLabel,
   getModerationLabel,
+  inferPricingRule,
 } from '../lib/format';
 
 export function MyListingsPage() {
@@ -106,19 +107,21 @@ export function MyListingsPage() {
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-          {listings.map((item) => (
+          {listings.map((item) => {
+            const rule = inferPricingRule(item.type, item.pricingRule);
+            return (
             <div key={item.id} className="card">
               <div className="row-between" style={{ alignItems: 'flex-start' }}>
                 <div style={{ flex: 1, minWidth: 220 }}>
                   <div className="row" style={{ marginBottom: '0.4rem' }}>
-                    <span className={`badge badge-${item.type}`}>
-                      {getListingTypeLabel(item.type)}
+                    <span className={`badge badge-${rule === 'free_zero' ? 'giveaway' : rule === 'wanted_budget' ? 'wanted' : 'sell'}`}>
+                      {getListingTypeLabel(item.type, item.typeName)}
                     </span>
                     <span className={`badge badge-${item.moderationStatus}`}>
                       {getModerationLabel(item.moderationStatus)}
                     </span>
                     <span className={`badge badge-${item.fulfillmentStatus}`}>
-                      {getFulfillmentLabel(item.fulfillmentStatus, item.type)}
+                      {getFulfillmentLabel(item.fulfillmentStatus, item.type, rule)}
                     </span>
                   </div>
 
@@ -130,9 +133,9 @@ export function MyListingsPage() {
                   </Link>
 
                   <div className="form-hint" style={{ marginTop: 4 }}>
-                    {item.type === 'sell'
+                    {rule === 'sell_price'
                       ? formatVnd(item.price)
-                      : item.type === 'giveaway'
+                      : rule === 'free_zero'
                         ? '0đ'
                         : item.budget
                           ? `Ngân sách: ${formatVnd(item.budget)}`
@@ -179,7 +182,7 @@ export function MyListingsPage() {
                   className={`btn btn-sm ${item.fulfillmentStatus === 'available' ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => handleFulfillment(item.id, 'available')}
                 >
-                  {item.type === 'wanted' ? 'Đang tìm' : 'Còn đồ'}
+                  {rule === 'wanted_budget' ? 'Đang tìm' : 'Còn đồ'}
                 </button>
                 <button
                   type="button"
@@ -193,11 +196,12 @@ export function MyListingsPage() {
                   className={`btn btn-sm ${item.fulfillmentStatus === 'completed' ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => handleFulfillment(item.id, 'completed')}
                 >
-                  {item.type === 'wanted' ? 'Đã tìm được' : 'Đã giao'}
+                  {rule === 'wanted_budget' ? 'Đã tìm được' : 'Đã giao'}
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

@@ -9,6 +9,7 @@ import {
   getFulfillmentLabel,
   getListingTypeLabel,
   getModerationLabel,
+  inferPricingRule,
 } from '../lib/format';
 import { ReportModal } from '../components/ReportModal';
 
@@ -109,6 +110,7 @@ export function ListingDetailPage() {
 
   const isOwner = user?.id === listing.authorId;
   const activeImage = listing.images[selectedImageIdx];
+  const rule = inferPricingRule(listing.type, listing.pricingRule);
 
   return (
     <div>
@@ -172,11 +174,11 @@ export function ListingDetailPage() {
 
         <div className="card">
           <div className="row" style={{ marginBottom: '0.5rem' }}>
-            <span className={`badge badge-${listing.type}`}>
-              {getListingTypeLabel(listing.type)}
+            <span className={`badge badge-${rule === 'free_zero' ? 'giveaway' : rule === 'wanted_budget' ? 'wanted' : 'sell'}`}>
+              {getListingTypeLabel(listing.type, listing.typeName)}
             </span>
             <span className={`badge badge-${listing.fulfillmentStatus}`}>
-              {getFulfillmentLabel(listing.fulfillmentStatus, listing.type)}
+              {getFulfillmentLabel(listing.fulfillmentStatus, listing.type, rule)}
             </span>
             {listing.isDemo && <span className="badge badge-demo">Dữ liệu demo</span>}
           </div>
@@ -186,9 +188,9 @@ export function ListingDetailPage() {
           </h1>
 
           <div className="listing-price" style={{ fontSize: '1.35rem', marginBottom: '0.85rem' }}>
-            {listing.type === 'giveaway'
+            {rule === 'free_zero'
               ? '0đ (Tặng miễn phí)'
-              : listing.type === 'sell'
+              : rule === 'sell_price'
                 ? formatVnd(listing.price)
                 : listing.budget
                   ? `Ngân sách dự kiến: ${formatVnd(listing.budget)}`
@@ -234,7 +236,7 @@ export function ListingDetailPage() {
                   className={`btn btn-sm ${listing.fulfillmentStatus === 'available' ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => handleFulfillmentChange('available')}
                 >
-                  {listing.type === 'wanted' ? 'Đang tìm' : 'Còn đồ'}
+                  {rule === 'wanted_budget' ? 'Đang tìm' : 'Còn đồ'}
                 </button>
                 <button
                   type="button"
@@ -248,7 +250,7 @@ export function ListingDetailPage() {
                   className={`btn btn-sm ${listing.fulfillmentStatus === 'completed' ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => handleFulfillmentChange('completed')}
                 >
-                  {listing.type === 'wanted' ? 'Đã tìm được' : 'Đã giao'}
+                  {rule === 'wanted_budget' ? 'Đã tìm được' : 'Đã giao'}
                 </button>
               </div>
               <Link to={`/listings/${listing.id}/edit`} className="btn btn-outline btn-sm">

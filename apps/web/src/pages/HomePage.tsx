@@ -9,9 +9,9 @@ export function HomePage({ initialAuthTab }: { initialAuthTab?: AuthModalTab }) 
   const { user, openAuthModal } = useAuth();
   const [searchParams] = useSearchParams();
   const [listingTypes, setListingTypes] = useState<ListingTypeConfig[]>([
-    { code: 'sell', displayName: 'Bán thanh lý', sortOrder: 1, isActive: true },
-    { code: 'giveaway', displayName: 'Tặng 0đ', sortOrder: 2, isActive: true },
-    { code: 'wanted', displayName: 'Tìm đồ', sortOrder: 3, isActive: true },
+    { code: 'sell', displayName: 'Bán thanh lý', pricingRule: 'sell_price', sortOrder: 1, isActive: true },
+    { code: 'giveaway', displayName: 'Tặng 0đ', pricingRule: 'free_zero', sortOrder: 2, isActive: true },
+    { code: 'wanted', displayName: 'Tìm đồ', pricingRule: 'wanted_budget', sortOrder: 3, isActive: true },
   ]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [pickupAreas, setPickupAreas] = useState<PickupAreaConfig[]>([]);
@@ -125,13 +125,12 @@ export function HomePage({ initialAuthTab }: { initialAuthTab?: AuthModalTab }) 
               aria-label="Loại bài đăng"
             >
               <option value="">Tất cả loại bài</option>
-              {listingTypes
-                .filter((lt) => lt.isActive)
-                .map((lt) => (
-                  <option key={lt.code} value={lt.code}>
-                    {lt.displayName}
-                  </option>
-                ))}
+              {listingTypes.map((lt) => (
+                <option key={lt.code} value={lt.code}>
+                  {lt.displayName}
+                  {!lt.isActive ? ' (đã tắt)' : ''}
+                </option>
+              ))}
             </select>
 
             <select

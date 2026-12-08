@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
-import type { AppContextEnv } from '../types';
+import type { AppContextEnv, PricingRule } from '../types';
 import { requireManager } from '../lib/auth';
 import { generateId } from '../lib/crypto';
+import { issueResetCodeForUser } from '../lib/reset-code';
 import { moderationDecisionSchema, updateReportStatusSchema } from '../lib/validation';
 
 export const managerRoutes = new Hono<AppContextEnv>();
@@ -14,13 +15,16 @@ managerRoutes.get('/listings', async (c) => {
   const binds = status === 'all' ? [] : [status];
 
   const result = await c.env.DB.prepare(
-    `SELECT l.id, l.author_id, u.full_name AS author_name, l.type, l.title,
+    `SELECT l.id, l.author_id, u.full_name AS author_name, l.type,
+            lt.display_name AS type_name, lt.pricing_rule AS pricing_rule,
+            l.title,
             l.category_id, cat.name AS category_name, l.description, l.item_condition,
             l.pickup_area, l.price, l.budget, l.moderation_status, l.fulfillment_status,
             l.rejection_reason, l.reviewed_at, l.is_demo, l.created_at, l.updated_at
      FROM listings l
      JOIN users u ON u.id = l.author_id
      JOIN categories cat ON cat.id = l.category_id
+     LEFT JOIN listing_types lt ON lt.code = l.type
      WHERE ${where}
      ORDER BY l.updated_at DESC
      LIMIT 100`
@@ -31,6 +35,8 @@ managerRoutes.get('/listings', async (c) => {
       author_id: string;
       author_name: string;
       type: string;
+      type_name: string | null;
+      pricing_rule: PricingRule | null;
       title: string;
       category_id: string;
       category_name: string;
@@ -80,6 +86,14 @@ managerRoutes.get('/listings', async (c) => {
       authorId: r.author_id,
       authorName: r.author_name,
       type: r.type,
+      typeName: r.type_name || r.type,
+      pricingRule:
+        r.pricing_rule ||
+        (r.type === 'giveaway'
+          ? 'free_zero'
+          : r.type === 'wanted'
+            ? 'wanted_budget'
+            : 'sell_price'),
       title: r.title,
       categoryId: r.category_id,
       categoryName: r.category_name,
@@ -386,4 +400,27 @@ managerRoutes.patch('/students/:id/lock', async (c) => {
     .bind(nowIso, targetId)
     .run();
   return c.json({ ok: true, message: 'Đã mở khóa tài khoản sinh viên.' });
+});
+
+managerRoutes.post('/students/:id/reset-code', async (c) => {
+  const actor = c.get('user')!;
+  const targetId = c.req.param('id');
+
+  const target = await c.env.DB.prepare('SELECT id, role FROM users WHERE id = ?')
+    .bind(targetId)
+    .first<{ id: string; role: string }>();
+
+  if (!target) {
+    return c.json({ error: 'Không tìm thấy tài khoản sinh viên.' }, 404);
+  }
+  if (target.role !== 'student') {
+    return c.json({ error: 'Manager chỉ được cấp mã đặt lại mật khẩu cho tài khoản sinh viên.' }, 403);
+  }
+
+  const issued = await issueResetCodeForUser(c.env.DB, c.env, targetId, actor.id);
+  return c.json({
+    code: issued.code,
+    expiresAt: issued.expiresAt,
+    message: 'Đã cấp mã đặt lại mật khẩu 6 chữ số (hiệu lực 10 phút, dùng một lần).',
+  });
 });

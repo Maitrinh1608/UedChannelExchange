@@ -117,64 +117,21 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Vui lòng nhập mật khẩu').max(128),
 });
 
-export const listingInputSchema = z
-  .object({
-    type: z.enum(['sell', 'giveaway', 'wanted']),
-    title: z.string().trim().min(5, 'Tiêu đề cần ít nhất 5 ký tự').max(120, 'Tiêu đề tối đa 120 ký tự'),
-    categoryId: z.string().trim().min(1, 'Vui lòng chọn danh mục'),
-    description: z
-      .string()
-      .trim()
-      .min(10, 'Mô tả cần ít nhất 10 ký tự')
-      .max(2000, 'Mô tả tối đa 2000 ký tự'),
-    itemCondition: z.string().trim().max(40).nullable().optional(),
-    pickupArea: z.string().trim().min(2, 'Vui lòng chọn khu vực giao nhận').max(80),
-    price: z.number().int().min(0).max(50_000_000).nullable().optional(),
-    budget: z.number().int().min(0).max(50_000_000).nullable().optional(),
-    attachmentIds: z.array(z.string().uuid()).max(FILE_LIMITS.LISTING_MAX_COUNT).default([]),
-  })
-  .superRefine((val, ctx) => {
-    if (val.type === 'sell') {
-      if (val.price == null || val.price <= 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['price'],
-          message: 'Tin bán thanh lý cần nhập giá lớn hơn 0đ',
-        });
-      }
-      if (!val.itemCondition) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['itemCondition'],
-          message: 'Vui lòng chọn tình trạng món đồ',
-        });
-      }
-      if (val.attachmentIds.length < 1) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['attachmentIds'],
-          message: 'Tin bán thanh lý cần ít nhất 1 ảnh món đồ',
-        });
-      }
-    }
-
-    if (val.type === 'giveaway') {
-      if (!val.itemCondition) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['itemCondition'],
-          message: 'Vui lòng chọn tình trạng món đồ',
-        });
-      }
-      if (val.attachmentIds.length < 1) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['attachmentIds'],
-          message: 'Tin tặng 0đ cần ít nhất 1 ảnh món đồ',
-        });
-      }
-    }
-  });
+export const listingInputSchema = z.object({
+  type: z.string().trim().min(1, 'Vui lòng chọn loại bài đăng').max(60),
+  title: z.string().trim().min(5, 'Tiêu đề cần ít nhất 5 ký tự').max(120, 'Tiêu đề tối đa 120 ký tự'),
+  categoryId: z.string().trim().min(1, 'Vui lòng chọn danh mục'),
+  description: z
+    .string()
+    .trim()
+    .min(10, 'Mô tả cần ít nhất 10 ký tự')
+    .max(2000, 'Mô tả tối đa 2000 ký tự'),
+  itemCondition: z.string().trim().max(40).nullable().optional(),
+  pickupArea: z.string().trim().min(2, 'Vui lòng chọn khu vực giao nhận').max(80),
+  price: z.number().int().min(0).max(50_000_000).nullable().optional(),
+  budget: z.number().int().min(0).max(50_000_000).nullable().optional(),
+  attachmentIds: z.array(z.string().uuid()).max(FILE_LIMITS.LISTING_MAX_COUNT).default([]),
+});
 
 export const fulfillmentUpdateSchema = z.object({
   fulfillmentStatus: z.enum(['available', 'reserved', 'completed']),

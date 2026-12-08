@@ -1,9 +1,10 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { AppContextEnv } from '../types';
+import type { AppContextEnv, PricingRule } from '../types';
 import { requireAdmin } from '../lib/auth';
 import { generateId, hashPassword } from '../lib/crypto';
 import { normalizeVietnameseText } from '../lib/card-matcher';
+import { issueResetCodeForUser } from '../lib/reset-code';
 
 export const adminRoutes = new Hono<AppContextEnv>();
 
@@ -13,23 +14,34 @@ function toSlug(name: string): string {
   return normalizeVietnameseText(name).replace(/\s+/g, '-').slice(0, 60) || 'muc-moi';
 }
 
-// ─── 1. LOẠI BÀI ĐĂNG (chỉ cho sửa 3 loại cố định sell / giveaway / wanted) ───
+// ─── 1. LOẠI BÀI ĐĂNG (hỗ trợ thêm/sửa/bật-tắt/xóa theo 3 quy tắc giá cố định) ───
+
+const PRICING_RULES = ['sell_price', 'free_zero', 'wanted_budget'] as const;
+
+const createListingTypeSchema = z.object({
+  displayName: z.string().trim().min(2, 'Tên hiển thị cần ít nhất 2 ký tự').max(60),
+  pricingRule: z.enum(PRICING_RULES),
+  sortOrder: z.number().int().min(0).max(999).default(10),
+  isActive: z.boolean().default(true),
+});
 
 const updateListingTypeSchema = z.object({
   displayName: z.string().trim().min(2, 'Tên hiển thị cần ít nhất 2 ký tự').max(60),
+  pricingRule: z.enum(PRICING_RULES).optional(),
   sortOrder: z.number().int().min(0).max(999),
   isActive: z.boolean(),
 });
 
 adminRoutes.get('/listing-types', async (c) => {
   const res = await c.env.DB.prepare(
-    `SELECT lt.code, lt.display_name, lt.sort_order, lt.is_active, lt.updated_at,
+    `SELECT lt.code, lt.display_name, lt.pricing_rule, lt.sort_order, lt.is_active, lt.updated_at,
             (SELECT COUNT(*) FROM listings l WHERE l.type = lt.code) AS listing_count
      FROM listing_types lt
-     ORDER BY lt.sort_order ASC`
+     ORDER BY lt.sort_order ASC, lt.display_name ASC`
   ).all<{
-    code: 'sell' | 'giveaway' | 'wanted';
+    code: string;
     display_name: string;
+    pricing_rule: PricingRule;
     sort_order: number;
     is_active: number;
     updated_at: string;
@@ -40,6 +52,7 @@ adminRoutes.get('/listing-types', async (c) => {
     listingTypes: (res.results || []).map((r) => ({
       code: r.code,
       displayName: r.display_name,
+      pricingRule: r.pricing_rule,
       sortOrder: r.sort_order,
       isActive: r.is_active === 1,
       listingCount: r.listing_count,
@@ -48,10 +61,64 @@ adminRoutes.get('/listing-types', async (c) => {
   });
 });
 
+adminRoutes.post('/listing-types', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = createListingTypeSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu không hợp lệ.' }, 400);
+  }
+
+  const baseSlug = toSlug(parsed.data.displayName).slice(0, 32);
+  const nowIso = new Date().toISOString();
+
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const code =
+      attempt === 0
+        ? baseSlug
+        : attempt <= 3
+          ? `${baseSlug}-${attempt + 1}`
+          : `${baseSlug}-${crypto.randomUUID().slice(0, 4)}`;
+
+    try {
+      await c.env.DB.prepare(
+        `INSERT INTO listing_types (code, display_name, pricing_rule, sort_order, is_active, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          code,
+          parsed.data.displayName,
+          parsed.data.pricingRule,
+          parsed.data.sortOrder,
+          parsed.data.isActive ? 1 : 0,
+          nowIso
+        )
+        .run();
+
+      return c.json({ code, message: 'Đã thêm loại bài đăng mới.' }, 201);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('UNIQUE') || msg.includes('SQLITE_CONSTRAINT')) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  return c.json({ error: 'Không thể tạo mã loại bài duy nhất. Vui lòng thử lại.' }, 409);
+});
+
 adminRoutes.patch('/listing-types/:code', async (c) => {
   const code = c.req.param('code');
-  if (code !== 'sell' && code !== 'giveaway' && code !== 'wanted') {
-    return c.json({ error: 'Chỉ hỗ trợ chỉnh sửa 3 loại bài đăng cố định (sell, giveaway, wanted).' }, 400);
+  const existing = await c.env.DB.prepare(
+    `SELECT lt.code, lt.pricing_rule,
+            (SELECT COUNT(*) FROM listings l WHERE l.type = lt.code) AS listing_count
+     FROM listing_types lt WHERE lt.code = ?`
+  )
+    .bind(code)
+    .first<{ code: string; pricing_rule: PricingRule; listing_count: number }>();
+
+  if (!existing) {
+    return c.json({ error: 'Không tìm thấy loại bài đăng.' }, 404);
   }
 
   const body = await c.req.json().catch(() => null);
@@ -60,14 +127,58 @@ adminRoutes.patch('/listing-types/:code', async (c) => {
     return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu không hợp lệ.' }, 400);
   }
 
+  const nextRule = parsed.data.pricingRule ?? existing.pricing_rule;
+  if (existing.listing_count > 0 && nextRule !== existing.pricing_rule) {
+    return c.json(
+      {
+        error:
+          'Loại bài này đã có bài đăng sử dụng nên đã khóa chỉnh sửa quy tắc giá để bảo toàn dữ liệu.',
+      },
+      409
+    );
+  }
+
   const nowIso = new Date().toISOString();
   await c.env.DB.prepare(
-    `UPDATE listing_types SET display_name = ?, sort_order = ?, is_active = ?, updated_at = ? WHERE code = ?`
+    `UPDATE listing_types SET display_name = ?, pricing_rule = ?, sort_order = ?, is_active = ?, updated_at = ? WHERE code = ?`
   )
-    .bind(parsed.data.displayName, parsed.data.sortOrder, parsed.data.isActive ? 1 : 0, nowIso, code)
+    .bind(
+      parsed.data.displayName,
+      nextRule,
+      parsed.data.sortOrder,
+      parsed.data.isActive ? 1 : 0,
+      nowIso,
+      code
+    )
     .run();
 
   return c.json({ ok: true, message: 'Đã cập nhật cấu hình loại bài đăng.' });
+});
+
+adminRoutes.delete('/listing-types/:code', async (c) => {
+  const code = c.req.param('code');
+  const existing = await c.env.DB.prepare(
+    `SELECT lt.code, (SELECT COUNT(*) FROM listings l WHERE l.type = lt.code) AS listing_count
+     FROM listing_types lt WHERE lt.code = ?`
+  )
+    .bind(code)
+    .first<{ code: string; listing_count: number }>();
+
+  if (!existing) {
+    return c.json({ error: 'Không tìm thấy loại bài đăng.' }, 404);
+  }
+  if (existing.listing_count > 0) {
+    return c.json(
+      {
+        error:
+          'Không thể xóa loại bài đã có bài đăng tham chiếu. Hãy tắt hiển thị thay vì xóa để giữ dữ liệu cũ.',
+      },
+      409
+    );
+  }
+
+  await c.env.DB.prepare('DELETE FROM listing_types WHERE code = ?').bind(code).run();
+  return c.json({ ok: true, message: 'Đã xóa loại bài đăng.' });
 });
 
 // ─── 2. DANH MỤC ĐỒ DÙNG ───
@@ -465,4 +576,53 @@ adminRoutes.patch('/managers/:id/lock', async (c) => {
     .bind(nowIso, targetId)
     .run();
   return c.json({ ok: true, message: 'Đã mở khóa tài khoản Manager.' });
+});
+
+adminRoutes.post('/managers/:id/reset-code', async (c) => {
+  const admin = c.get('user')!;
+  const targetId = c.req.param('id');
+
+  const target = await c.env.DB.prepare('SELECT id, role FROM users WHERE id = ?')
+    .bind(targetId)
+    .first<{ id: string; role: string }>();
+  if (!target || target.role !== 'manager') {
+    return c.json({ error: 'Không tìm thấy tài khoản Manager.' }, 404);
+  }
+
+  const issued = await issueResetCodeForUser(c.env.DB, c.env, targetId, admin.id);
+  return c.json({
+    code: issued.code,
+    expiresAt: issued.expiresAt,
+    message: 'Đã cấp mã đặt lại mật khẩu 6 chữ số (hiệu lực 10 phút, dùng một lần).',
+  });
+});
+
+// ─── 5. CẤU HÌNH SỐ HỖ TRỢ QUÊN MẬT KHẨU ───
+
+const supportContactSchema = z.object({
+  supportContact: z.string().trim().max(120, 'Thông tin hỗ trợ tối đa 120 ký tự'),
+});
+
+adminRoutes.get('/support-contact', async (c) => {
+  const row = await c.env.DB.prepare('SELECT value FROM system_settings WHERE key = ?')
+    .bind('support_contact')
+    .first<{ value: string }>();
+  return c.json({ supportContact: row?.value || '' });
+});
+
+adminRoutes.put('/support-contact', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = supportContactSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu không hợp lệ.' }, 400);
+  }
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare(
+    `INSERT INTO system_settings (key, value, updated_at)
+     VALUES ('support_contact', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  )
+    .bind(parsed.data.supportContact, nowIso)
+    .run();
+  return c.json({ ok: true, supportContact: parsed.data.supportContact, message: 'Đã lưu số hỗ trợ.' });
 });

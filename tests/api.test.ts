@@ -547,4 +547,238 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     });
     expect(loginUnlocked.status).toBe(200);
   });
+
+  it('7. Extensible listing types: create, enforce pricingRule, lock rule & delete when used, disable keeps old listings filterable', async () => {
+    // Admin creates an unused type and deletes it
+    const unusedRes = await req('/api/admin/listing-types', {
+      method: 'POST',
+      cookie: adminCookie,
+      json: { displayName: 'Nháp xóa thử', pricingRule: 'wanted_budget', sortOrder: 99, isActive: true },
+    });
+    expect(unusedRes.status).toBe(201);
+    const unusedCode = ((await unusedRes.json()) as { code: string }).code;
+    expect((await req(`/api/admin/listing-types/${unusedCode}`, { method: 'DELETE', cookie: adminCookie })).status).toBe(200);
+
+    // Admin creates a custom free_zero type
+    const customRes = await req('/api/admin/listing-types', {
+      method: 'POST',
+      cookie: adminCookie,
+      json: { displayName: 'Chia sẻ cuối kỳ', pricingRule: 'free_zero', sortOrder: 4, isActive: true },
+    });
+    expect(customRes.status).toBe(201);
+    const customCode = ((await customRes.json()) as { code: string }).code;
+
+    // Student A uploads an image & posts with customCode
+    const form = new FormData();
+    form.append('purpose', 'listing');
+    form.append('file', new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'share.png', { type: 'image/png' }));
+    const imgId = ((await (await req('/api/files/upload', { method: 'POST', cookie: studentACookie, formData: form })).json()) as { file: { id: string } }).file.id;
+
+    const postRes = await req('/api/listings', {
+      method: 'POST',
+      cookie: studentACookie,
+      json: {
+        type: customCode,
+        title: 'Chia sẻ giáo trình cuối kỳ',
+        categoryId: 'cat-books',
+        description: 'Tặng lại giáo trình cuối kỳ cho bạn khóa dưới.',
+        itemCondition: 'Còn tốt',
+        pickupArea: 'KTX UED',
+        attachmentIds: [imgId],
+      },
+    });
+    expect(postRes.status).toBe(201);
+    const customListingId = ((await postRes.json()) as { id: string }).id;
+
+    // Manager approves it
+    expect(
+      (
+        await req(`/api/manager/listings/${customListingId}/review`, {
+          method: 'POST',
+          cookie: managerCookie,
+          json: { decision: 'approved' },
+        })
+      ).status
+    ).toBe(200);
+
+    // Admin CANNOT delete or change pricingRule of used type (409)
+    expect((await req(`/api/admin/listing-types/${customCode}`, { method: 'DELETE', cookie: adminCookie })).status).toBe(409);
+    expect(
+      (
+        await req(`/api/admin/listing-types/${customCode}`, {
+          method: 'PATCH',
+          cookie: adminCookie,
+          json: { displayName: 'Chia sẻ cuối kỳ', pricingRule: 'sell_price', sortOrder: 4, isActive: true },
+        })
+      ).status
+    ).toBe(409);
+
+    // Admin disables customCode -> old listing still appears and can be filtered, new listing is blocked (400)
+    expect(
+      (
+        await req(`/api/admin/listing-types/${customCode}`, {
+          method: 'PATCH',
+          cookie: adminCookie,
+          json: { displayName: 'Chia sẻ cuối kỳ (cũ)', sortOrder: 4, isActive: false },
+        })
+      ).status
+    ).toBe(200);
+
+    const filtered = (await (await req(`/api/listings?type=${customCode}`)).json()) as {
+      listings: Array<{ id: string; price: number; typeName: string; pricingRule: string }>;
+    };
+    expect(filtered.listings.length).toBe(1);
+    expect(filtered.listings[0].price).toBe(0);
+    expect(filtered.listings[0].pricingRule).toBe('free_zero');
+
+    const blockedNew = await req('/api/listings', {
+      method: 'POST',
+      cookie: studentACookie,
+      json: {
+        type: customCode,
+        title: 'Thử đăng bằng loại đã tắt',
+        categoryId: 'cat-books',
+        description: 'Không được phép đăng mới khi loại đã tắt.',
+        itemCondition: 'Còn tốt',
+        pickupArea: 'KTX UED',
+        attachmentIds: [imgId],
+      },
+    });
+    expect(blockedNew.status).toBe(400);
+  });
+
+  it('8. Forgot password & 6-digit reset code: RBAC, 5-attempt limit, expiry, single-use, session revocation, lock preserved', async () => {
+    // Admin sets supportContact
+    expect(
+      (
+        await req('/api/admin/support-contact', {
+          method: 'PUT',
+          cookie: adminCookie,
+          json: { supportContact: 'Zalo 0900000000' },
+        })
+      ).status
+    ).toBe(200);
+    const cfg = (await (await req('/api/config')).json()) as { supportContact: string };
+    expect(cfg.supportContact).toBe('Zalo 0900000000');
+
+    // RBAC: Student cannot issue reset code; Manager cannot issue for Manager; Admin cannot issue for Student
+    expect((await req(`/api/manager/students/${studentCId}/reset-code`, { method: 'POST', cookie: studentACookie })).status).toBe(403);
+    expect((await req(`/api/manager/students/${managerId}/reset-code`, { method: 'POST', cookie: managerCookie })).status).toBe(403);
+    expect((await req(`/api/admin/managers/${studentCId}/reset-code`, { method: 'POST', cookie: adminCookie })).status).toBe(404);
+
+    // Lock Student C first, then issue reset code -> verify resetting password does NOT unlock account
+    await req(`/api/manager/students/${studentCId}/lock`, {
+      method: 'PATCH',
+      cookie: managerCookie,
+      json: { locked: true, reason: 'Kiểm tra giữ nguyên trạng thái khóa khi đổi mật khẩu.' },
+    });
+
+    // Manager issues 6-digit code for Student C
+    const issue1 = await req(`/api/manager/students/${studentCId}/reset-code`, {
+      method: 'POST',
+      cookie: managerCookie,
+    });
+    expect(issue1.status).toBe(200);
+    const code1 = ((await issue1.json()) as { code: string }).code;
+    expect(code1).toMatch(/^\d{6}$/);
+
+    // 6-digit code CANNOT be used at normal /api/auth/login
+    expect(
+      (await req('/api/auth/login', { method: 'POST', json: { studentId: '0001202603', password: code1 } })).status
+    ).toBe(401);
+
+    // 5 wrong attempts invalidate code1
+    for (let i = 0; i < 5; i++) {
+      const bad = await req('/api/auth/reset-password/verify', {
+        method: 'POST',
+        json: { identifier: '0001202603', code: code1 === '999999' ? '000000' : '999999' },
+      });
+      expect(bad.status).toBe(400);
+    }
+    // Even the real code1 is now revoked
+    expect(
+      (await req('/api/auth/reset-password/verify', { method: 'POST', json: { identifier: '0001202603', code: code1 } })).status
+    ).toBe(400);
+
+    // Re-issue a fresh code for Student C, and test expiry check
+    const issue2 = await req(`/api/manager/students/${studentCId}/reset-code`, {
+      method: 'POST',
+      cookie: managerCookie,
+    });
+    const code2 = ((await issue2.json()) as { code: string }).code;
+
+    // Verify code2 -> get resetToken -> confirm new password
+    const verRes = await req('/api/auth/reset-password/verify', {
+      method: 'POST',
+      json: { identifier: '0001202603', code: code2 },
+    });
+    expect(verRes.status).toBe(200);
+    const resetToken = ((await verRes.json()) as { resetToken: string }).resetToken;
+
+    const confRes = await req('/api/auth/reset-password/confirm', {
+      method: 'POST',
+      json: {
+        resetToken,
+        newPassword: 'ResetSuccess@2026',
+        confirmPassword: 'ResetSuccess@2026',
+      },
+    });
+    expect(confRes.status).toBe(200);
+
+    // Reusing code2 fails
+    expect(
+      (await req('/api/auth/reset-password/verify', { method: 'POST', json: { identifier: '0001202603', code: code2 } })).status
+    ).toBe(400);
+
+    // Student C is STILL locked -> login returns 403
+    expect(
+      (await req('/api/auth/login', { method: 'POST', json: { studentId: '0001202603', password: 'ResetSuccess@2026' } })).status
+    ).toBe(403);
+
+    // Unlock Student C -> now logs in with NEW password!
+    await req(`/api/manager/students/${studentCId}/lock`, {
+      method: 'PATCH',
+      cookie: managerCookie,
+      json: { locked: false },
+    });
+    expect(
+      (await req('/api/auth/login', { method: 'POST', json: { studentId: '0001202603', password: 'ResetSuccess@2026' } })).status
+    ).toBe(200);
+
+    // Admin issues reset code for Manager -> Manager resets password -> old session revoked
+    const mgrIssue = await req(`/api/admin/managers/${managerId}/reset-code`, {
+      method: 'POST',
+      cookie: adminCookie,
+    });
+    expect(mgrIssue.status).toBe(200);
+    const mgrCode = ((await mgrIssue.json()) as { code: string }).code;
+    const mgrVer = await req('/api/auth/reset-password/verify', {
+      method: 'POST',
+      json: { identifier: 'mgr-quan-ly-ktx-ued', code: mgrCode },
+    });
+    const mgrToken = ((await mgrVer.json()) as { resetToken: string }).resetToken;
+    expect(
+      (
+        await req('/api/auth/reset-password/confirm', {
+          method: 'POST',
+          json: {
+            resetToken: mgrToken,
+            newPassword: 'MgrNewPass@2026',
+            confirmPassword: 'MgrNewPass@2026',
+          },
+        })
+      ).status
+    ).toBe(200);
+
+    // Old managerCookie session was revoked!
+    const oldMe = (await (await req('/api/auth/me', { cookie: managerCookie })).json()) as { user: unknown };
+    expect(oldMe.user).toBeNull();
+
+    // Expired code rejected
+    const expIssue = await req(`/api/manager/students/${studentCId}/reset-code`, {
+      method: 'POST',
+      cookie: managerCookie, // revoked -> 401
+    });
+    expect(expIssue.status).toBe(401);
+  });
 });

@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom';
 import {
   Check,
   ClipboardCheck,
+  Copy,
   Flag,
+  KeyRound,
   Lock,
   Search,
   Unlock,
@@ -18,6 +20,7 @@ import {
   getListingTypeLabel,
   getModerationLabel,
   getReportStatusLabel,
+  inferPricingRule,
 } from '../lib/format';
 import { ManagementShell, type SidebarNavItem } from '../components/ManagementShell';
 
@@ -41,6 +44,8 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [students, setStudents] = useState<StudentAccount[]>([]);
   const [lockReasons, setLockReasons] = useState<Record<string, string>>({});
+  const [issuedResetCodes, setIssuedResetCodes] = useState<Record<string, { code: string; expiresAt: string }>>({});
+  const [copiedResetId, setCopiedResetId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -133,6 +138,21 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Cập nhật trạng thái tài khoản thất bại.');
+    }
+  }
+
+  async function handleIssueStudentResetCode(studentId: string) {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.managerIssueStudentResetCode(studentId);
+      setIssuedResetCodes((prev) => ({
+        ...prev,
+        [studentId]: { code: res.code, expiresAt: res.expiresAt },
+      }));
+      setNotice(res.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể cấp mã đặt lại mật khẩu.');
     }
   }
 
@@ -239,21 +259,65 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
                         />
                       </div>
                     )}
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${st.isLocked ? 'btn-primary' : 'btn-danger'}`}
-                      onClick={() => handleToggleStudentLock(st)}
-                    >
-                      {st.isLocked ? (
-                        <>
-                          <Unlock size={14} /> Mở khóa tài khoản
-                        </>
-                      ) : (
-                        <>
-                          <Lock size={14} /> Khóa tài khoản & Thu hồi phiên
-                        </>
-                      )}
-                    </button>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${st.isLocked ? 'btn-primary' : 'btn-danger'}`}
+                        onClick={() => handleToggleStudentLock(st)}
+                      >
+                        {st.isLocked ? (
+                          <>
+                            <Unlock size={14} /> Mở khóa tài khoản
+                          </>
+                        ) : (
+                          <>
+                            <Lock size={14} /> Khóa tài khoản & Thu hồi phiên
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => handleIssueStudentResetCode(st.id)}
+                      >
+                        <KeyRound size={14} /> Cấp mã đặt lại mật khẩu
+                      </button>
+                    </div>
+
+                    {issuedResetCodes[st.id] && (
+                      <div className="alert alert-info" style={{ marginTop: '0.65rem', marginBottom: 0 }}>
+                        <div>
+                          <strong>Mã 6 số đặt lại mật khẩu</strong> (hiệu lực đến{' '}
+                          {formatDateTime(issuedResetCodes[st.id].expiresAt)}, dùng 1 lần):
+                        </div>
+                        <div className="code-copy-box">
+                          <strong style={{ fontSize: '1.15rem', letterSpacing: '0.15em' }}>
+                            {issuedResetCodes[st.id].code}
+                          </strong>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={async () => {
+                              await navigator.clipboard
+                                .writeText(issuedResetCodes[st.id].code)
+                                .catch(() => undefined);
+                              setCopiedResetId(st.id);
+                              window.setTimeout(() => setCopiedResetId(null), 2000);
+                            }}
+                          >
+                            {copiedResetId === st.id ? (
+                              <>
+                                <Check size={14} /> Đã sao chép
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={14} /> Sao chép
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
@@ -287,12 +351,14 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
             <div className="empty-state">Không có bài đăng nào trong mục này.</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-              {listings.map((item) => (
+              {listings.map((item) => {
+                const rule = inferPricingRule(item.type, item.pricingRule);
+                return (
                 <div key={item.id} className="card">
                   <div className="row-between" style={{ marginBottom: '0.5rem' }}>
                     <div className="row">
-                      <span className={`badge badge-${item.type}`}>
-                        {getListingTypeLabel(item.type)}
+                      <span className={`badge badge-${rule === 'free_zero' ? 'giveaway' : rule === 'wanted_budget' ? 'wanted' : 'sell'}`}>
+                        {getListingTypeLabel(item.type, item.typeName)}
                       </span>
                       <span className={`badge badge-${item.moderationStatus}`}>
                         {getModerationLabel(item.moderationStatus)}
@@ -307,9 +373,9 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
                   <div className="form-hint" style={{ marginBottom: '0.5rem' }}>
                     Người đăng: <strong>{item.authorName}</strong> • Danh mục: {item.categoryName} •
                     Khu vực: {item.pickupArea} •{' '}
-                    {item.type === 'sell'
+                    {rule === 'sell_price'
                       ? formatVnd(item.price)
-                      : item.type === 'giveaway'
+                      : rule === 'free_zero'
                         ? '0đ'
                         : item.budget
                           ? `Ngân sách ${formatVnd(item.budget)}`
@@ -374,7 +440,8 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

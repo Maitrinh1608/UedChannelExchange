@@ -34,9 +34,12 @@ export interface Category {
   listingCount?: number;
 }
 
+export type PricingRule = 'sell_price' | 'free_zero' | 'wanted_budget';
+
 export interface ListingTypeConfig {
-  code: 'sell' | 'giveaway' | 'wanted';
+  code: string;
   displayName: string;
+  pricingRule: PricingRule;
   sortOrder: number;
   isActive: boolean;
   listingCount?: number;
@@ -96,7 +99,9 @@ export interface Listing {
   id: string;
   authorId: string;
   authorName: string;
-  type: 'sell' | 'giveaway' | 'wanted';
+  type: string;
+  typeName?: string;
+  pricingRule?: PricingRule;
   title: string;
   categoryId: string;
   categoryName: string;
@@ -222,6 +227,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  verifyResetCode: (payload: { identifier: string; code: string }) =>
+    request<{ resetToken: string }>('/auth/reset-password/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  confirmResetPassword: (payload: {
+    resetToken: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) =>
+    request<{ message: string }>('/auth/reset-password/confirm', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
 
   getCategories: () => request<{ categories: Category[] }>('/categories'),
@@ -230,6 +249,7 @@ export const api = {
       listingTypes: ListingTypeConfig[];
       categories: Category[];
       pickupAreas: PickupAreaConfig[];
+      supportContact: string;
     }>('/config'),
 
   getListings: (params: Record<string, string>) => {
@@ -341,16 +361,46 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ locked, reason }),
     }),
+  managerIssueStudentResetCode: (id: string) =>
+    request<{ code: string; expiresAt: string; message: string }>(
+      `/manager/students/${id}/reset-code`,
+      { method: 'POST' }
+    ),
 
   adminGetListingTypes: () => request<{ listingTypes: ListingTypeConfig[] }>('/admin/listing-types'),
+  adminCreateListingType: (payload: {
+    displayName: string;
+    pricingRule: PricingRule;
+    sortOrder: number;
+    isActive: boolean;
+  }) =>
+    request<{ code: string; message: string }>('/admin/listing-types', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   adminUpdateListingType: (
-    code: 'sell' | 'giveaway' | 'wanted',
-    payload: { displayName: string; sortOrder: number; isActive: boolean }
+    code: string,
+    payload: { displayName: string; pricingRule?: PricingRule; sortOrder: number; isActive: boolean }
   ) =>
     request<{ ok: boolean; message: string }>(`/admin/listing-types/${code}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  adminDeleteListingType: (code: string) =>
+    request<{ ok: boolean; message: string }>(`/admin/listing-types/${code}`, {
+      method: 'DELETE',
+    }),
+  adminGetSupportContact: () => request<{ supportContact: string }>('/admin/support-contact'),
+  adminUpdateSupportContact: (supportContact: string) =>
+    request<{ ok: boolean; supportContact: string; message: string }>('/admin/support-contact', {
+      method: 'PUT',
+      body: JSON.stringify({ supportContact }),
+    }),
+  adminIssueManagerResetCode: (id: string) =>
+    request<{ code: string; expiresAt: string; message: string }>(
+      `/admin/managers/${id}/reset-code`,
+      { method: 'POST' }
+    ),
   adminGetCategories: () => request<{ categories: Category[] }>('/admin/categories'),
   adminCreateCategory: (payload: { name: string; sortOrder: number; isActive: boolean }) =>
     request<{ id: string; message: string }>('/admin/categories', {
