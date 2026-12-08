@@ -19,8 +19,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
 
   async function handleLogout() {
+    navigate('/', { replace: true });
     await logout();
-    navigate('/');
   }
 
   return (

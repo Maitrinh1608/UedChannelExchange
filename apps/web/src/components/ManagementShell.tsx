@@ -27,8 +27,8 @@ export function ManagementShell({
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   async function handleLogout() {
-    await logout();
     navigate('/', { replace: true });
+    await logout();
   }
 
   if (loading) {
