@@ -1,6 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Lock, Plus, Save, Settings, Trash2, Unlock } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  FolderTree,
+  Lock,
+  MapPin,
+  Plus,
+  Save,
+  Tags,
+  Trash2,
+  Unlock,
+  Users,
+} from 'lucide-react';
 import {
   api,
   type Category,
@@ -10,12 +23,20 @@ import {
 } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { formatDateTime } from '../lib/format';
+import { ManagementShell, type SidebarNavItem } from '../components/ManagementShell';
 
-export function AdminPage() {
-  const { user, loading: authLoading } = useAuth();
-  const navigate = useNavigate();
+export type AdminSection = 'listing-types' | 'categories' | 'pickup-areas' | 'managers';
 
-  const [tab, setTab] = useState<'types' | 'categories' | 'areas' | 'managers'>('types');
+const ADMIN_NAV_ITEMS: SidebarNavItem[] = [
+  { to: '/admin/listing-types', label: 'Loại bài đăng', icon: <Tags size={17} /> },
+  { to: '/admin/categories', label: 'Danh mục đồ dùng', icon: <FolderTree size={17} /> },
+  { to: '/admin/pickup-areas', label: 'Khu vực giao nhận', icon: <MapPin size={17} /> },
+  { to: '/admin/managers', label: 'Tài khoản Manager', icon: <Users size={17} /> },
+];
+
+export function AdminPage({ section }: { section: AdminSection }) {
+  const { user } = useAuth();
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -30,30 +51,30 @@ export function AdminPage() {
   const [newAreaName, setNewAreaName] = useState('');
   const [newAreaOrder, setNewAreaOrder] = useState('10');
 
-  const [mgrStudentId, setMgrStudentId] = useState('');
   const [mgrFullName, setMgrFullName] = useState('');
   const [mgrUsername, setMgrUsername] = useState('');
   const [mgrPassword, setMgrPassword] = useState('');
   const [showMgrPw, setShowMgrPw] = useState(false);
+  const [creatingMgr, setCreatingMgr] = useState(false);
+  const [createdManager, setCreatedManager] = useState<{
+    studentId: string;
+    fullName: string;
+    username: string | null;
+  } | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [mgrLockReasons, setMgrLockReasons] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    if (!authLoading && (!user || user.role !== 'admin')) {
-      navigate('/', { replace: true });
-    }
-  }, [authLoading, user, navigate]);
-
-  const loadTab = useCallback(async () => {
+  const loadSection = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      if (tab === 'types') {
+      if (section === 'listing-types') {
         const res = await api.adminGetListingTypes();
         setListingTypes(res.listingTypes);
-      } else if (tab === 'categories') {
+      } else if (section === 'categories') {
         const res = await api.adminGetCategories();
         setCategories(res.categories);
-      } else if (tab === 'areas') {
+      } else if (section === 'pickup-areas') {
         const res = await api.adminGetPickupAreas();
         setPickupAreas(res.pickupAreas);
       } else {
@@ -65,13 +86,15 @@ export function AdminPage() {
     } finally {
       setLoading(false);
     }
-  }, [tab]);
+  }, [section]);
 
   useEffect(() => {
+    setNotice(null);
+    setError(null);
     if (user?.role === 'admin') {
-      void loadTab();
+      void loadSection();
     }
-  }, [user, loadTab]);
+  }, [user, loadSection]);
 
   async function saveListingType(lt: ListingTypeConfig) {
     setError(null);
@@ -83,7 +106,7 @@ export function AdminPage() {
         isActive: lt.isActive,
       });
       setNotice(res.message);
-      await loadTab();
+      await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Lưu loại bài đăng thất bại.');
     }
@@ -101,7 +124,7 @@ export function AdminPage() {
       });
       setNotice(res.message);
       setNewCatName('');
-      await loadTab();
+      await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Thêm danh mục thất bại.');
     }
@@ -117,7 +140,7 @@ export function AdminPage() {
         isActive: cat.isActive !== false,
       });
       setNotice(res.message);
-      await loadTab();
+      await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Cập nhật danh mục thất bại.');
     }
@@ -129,7 +152,7 @@ export function AdminPage() {
     try {
       const res = await api.adminDeleteCategory(id);
       setNotice(res.message);
-      await loadTab();
+      await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể xóa danh mục.');
     }
@@ -147,7 +170,7 @@ export function AdminPage() {
       });
       setNotice(res.message);
       setNewAreaName('');
-      await loadTab();
+      await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Thêm khu vực thất bại.');
     }
@@ -163,7 +186,7 @@ export function AdminPage() {
         isActive: area.isActive,
       });
       setNotice(res.message);
-      await loadTab();
+      await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Cập nhật khu vực thất bại.');
     }
@@ -175,7 +198,7 @@ export function AdminPage() {
     try {
       const res = await api.adminDeletePickupArea(id);
       setNotice(res.message);
-      await loadTab();
+      await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể xóa khu vực.');
     }
@@ -183,23 +206,42 @@ export function AdminPage() {
 
   async function handleCreateManager(e: React.FormEvent) {
     e.preventDefault();
+    if (creatingMgr) return;
     setError(null);
     setNotice(null);
+    setCreatedManager(null);
+    setCopiedCode(false);
+    setCreatingMgr(true);
     try {
       const res = await api.adminCreateManager({
-        studentId: mgrStudentId.trim(),
         fullName: mgrFullName.trim(),
         username: mgrUsername.trim() || undefined,
         password: mgrPassword,
       });
       setNotice(res.message);
-      setMgrStudentId('');
+      setCreatedManager({
+        studentId: res.studentId,
+        fullName: res.fullName,
+        username: res.username,
+      });
       setMgrFullName('');
       setMgrUsername('');
       setMgrPassword('');
-      await loadTab();
+      await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Tạo tài khoản Manager thất bại.');
+    } finally {
+      setCreatingMgr(false);
+    }
+  }
+
+  async function handleCopyCode(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      setError('Không thể sao chép tự động. Vui lòng bôi đen mã để sao chép.');
     }
   }
 
@@ -215,52 +257,41 @@ export function AdminPage() {
     try {
       const res = await api.adminLockManager(m.id, nextLocked, reason || undefined);
       setNotice(res.message);
-      await loadTab();
+      await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Cập nhật khóa Manager thất bại.');
     }
   }
 
-  if (authLoading || !user || user.role !== 'admin') {
-    return <div className="empty-state">Đang kiểm tra quyền Quản trị (Admin)...</div>;
-  }
+  const sectionHeading =
+    section === 'listing-types'
+      ? 'Loại bài đăng'
+      : section === 'categories'
+        ? 'Danh mục đồ dùng'
+        : section === 'pickup-areas'
+          ? 'Khu vực giao nhận'
+          : 'Tài khoản Manager';
 
   return (
-    <div>
-      <div className="row" style={{ marginBottom: '0.35rem' }}>
-        <Settings size={24} color="#123a6d" />
-        <h1 className="page-heading" style={{ margin: 0 }}>
-          Trang Quản trị (Admin)
-        </h1>
-      </div>
+    <ManagementShell
+      requiredRole="admin"
+      portalTitle="Quản trị hệ thống"
+      navItems={ADMIN_NAV_ITEMS}
+    >
+      <h1 className="page-heading">{sectionHeading}</h1>
       <p className="page-sub">
-        Cấu hình Loại bài đăng, Danh mục đồ dùng, Khu vực giao nhận và quản lý tài khoản Manager.
+        Cấu hình dữ liệu hệ thống UedChannelExchange và quản lý tài khoản Manager.
       </p>
-
-      <div className="tabs">
-        <button type="button" className={`tab-btn${tab === 'types' ? ' active' : ''}`} onClick={() => setTab('types')}>
-          Loại bài đăng
-        </button>
-        <button type="button" className={`tab-btn${tab === 'categories' ? ' active' : ''}`} onClick={() => setTab('categories')}>
-          Danh mục đồ dùng
-        </button>
-        <button type="button" className={`tab-btn${tab === 'areas' ? ' active' : ''}`} onClick={() => setTab('areas')}>
-          Khu vực giao nhận
-        </button>
-        <button type="button" className={`tab-btn${tab === 'managers' ? ' active' : ''}`} onClick={() => setTab('managers')}>
-          Tài khoản Manager
-        </button>
-      </div>
 
       {error && <div className="alert alert-error">{error}</div>}
       {notice && <div className="alert alert-success">{notice}</div>}
 
       {loading ? (
         <div className="empty-state">Đang tải dữ liệu...</div>
-      ) : tab === 'types' ? (
+      ) : section === 'listing-types' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
           <p className="form-hint" style={{ margin: 0 }}>
-            Giữ cố định 3 mã nội bộ (<code>sell</code>, <code>giveaway</code>, <code>wanted</code>) để bảo toàn quy tắc giá, 0đ và ngân sách.
+            Giữ cố định 3 mã nghiệp vụ (<code>sell</code>, <code>giveaway</code>, <code>wanted</code>) để bảo toàn quy tắc giá, 0đ và ngân sách.
           </p>
           {listingTypes.map((lt) => (
             <div key={lt.code} className="card">
@@ -316,11 +347,11 @@ export function AdminPage() {
             </div>
           ))}
         </div>
-      ) : tab === 'categories' ? (
+      ) : section === 'categories' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <form onSubmit={handleAddCategory} className="card-cream row" style={{ alignItems: 'flex-end' }}>
             <div style={{ flex: 1, minWidth: 200 }}>
-              <label className="form-label">Thêm danh mục mới</label>
+              <label className="form-label">Thêm danh mục mới (slug tự sinh ở máy chủ)</label>
               <input
                 type="text"
                 className="input"
@@ -405,7 +436,7 @@ export function AdminPage() {
             </div>
           ))}
         </div>
-      ) : tab === 'areas' ? (
+      ) : section === 'pickup-areas' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <form onSubmit={handleAddArea} className="card-cream row" style={{ alignItems: 'flex-end' }}>
             <div style={{ flex: 1, minWidth: 200 }}>
@@ -497,46 +528,47 @@ export function AdminPage() {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
           <form onSubmit={handleCreateManager} className="card">
-            <h2 style={{ margin: '0 0 0.65rem', fontSize: '1.05rem', color: '#123a6d' }}>
+            <h2 style={{ margin: '0 0 0.35rem', fontSize: '1.05rem', color: '#123a6d' }}>
               Tạo tài khoản Manager mới
             </h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.65rem' }}>
+            <p className="form-hint" style={{ marginTop: 0 }}>
+              Mã đăng nhập Manager sẽ được hệ thống tự sinh duy nhất khi lưu.
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.65rem' }}>
               <div className="form-group">
-                <label className="form-label">Mã tài khoản *</label>
+                <label className="form-label" htmlFor="mgr-fullname">
+                  Họ tên hiển thị *
+                </label>
                 <input
+                  id="mgr-fullname"
                   type="text"
                   className="input"
-                  placeholder="Ví dụ: MANAGER01"
-                  value={mgrStudentId}
-                  onChange={(e) => setMgrStudentId(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Họ tên hiển thị *</label>
-                <input
-                  type="text"
-                  className="input"
-                  placeholder="Ví dụ: Quản lý UED"
+                  placeholder="Ví dụ: Quản lý KTX UED"
                   value={mgrFullName}
                   onChange={(e) => setMgrFullName(e.target.value)}
                   required
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">Tên đăng nhập (tùy chọn)</label>
+                <label className="form-label" htmlFor="mgr-username">
+                  Tên đăng nhập (tùy chọn)
+                </label>
                 <input
+                  id="mgr-username"
                   type="text"
                   className="input"
-                  placeholder="manager.ued"
+                  placeholder="manager.ktx"
                   value={mgrUsername}
                   onChange={(e) => setMgrUsername(e.target.value)}
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">Mật khẩu *</label>
+                <label className="form-label" htmlFor="mgr-pw">
+                  Mật khẩu *
+                </label>
                 <div className="password-field">
                   <input
+                    id="mgr-pw"
                     type={showMgrPw ? 'text' : 'password'}
                     className="input"
                     placeholder="Ít nhất 8 ký tự"
@@ -548,35 +580,71 @@ export function AdminPage() {
                     type="button"
                     className="password-toggle-btn"
                     onClick={() => setShowMgrPw((p) => !p)}
-                    aria-label="Hiện/ẩn mật khẩu"
+                    aria-label={showMgrPw ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                   >
                     {showMgrPw ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
                 </div>
               </div>
             </div>
-            <button type="submit" className="btn btn-primary btn-sm">
-              <Plus size={15} /> Tạo Manager
+            <button type="submit" className="btn btn-primary btn-sm" disabled={creatingMgr}>
+              <Plus size={15} /> {creatingMgr ? 'Đang tạo...' : 'Tạo Manager'}
             </button>
+
+            {createdManager && (
+              <div className="alert alert-info" style={{ marginTop: '0.85rem', marginBottom: 0 }}>
+                <div style={{ fontWeight: 700 }}>
+                  Thông tin đăng nhập cho Manager ({createdManager.fullName}):
+                </div>
+                <div className="code-copy-box">
+                  <div>
+                    <span className="form-hint">Mã đăng nhập: </span>
+                    <strong style={{ fontSize: '1rem' }}>{createdManager.studentId}</strong>
+                    {createdManager.username && createdManager.username !== createdManager.studentId && (
+                      <span className="form-hint"> (hoặc @{createdManager.username})</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => handleCopyCode(createdManager.studentId)}
+                  >
+                    {copiedCode ? (
+                      <>
+                        <Check size={14} /> Đã sao chép
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={14} /> Sao chép
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
           </form>
 
           {managers.length === 0 ? (
-            <div className="empty-state">Chưa có tài khoản Manager nào. Hãy tạo tài khoản Manager đầu tiên ở biểu mẫu trên.</div>
+            <div className="empty-state">
+              Chưa có tài khoản Manager nào. Hãy tạo tài khoản Manager đầu tiên ở biểu mẫu trên.
+            </div>
           ) : (
             managers.map((m) => (
               <div key={m.id} className="card">
                 <div className="row-between" style={{ marginBottom: '0.45rem' }}>
                   <div>
                     <strong>{m.fullName}</strong>{' '}
-                    <span className="form-hint">• Mã: {m.studentId}</span>
-                    {m.username && <span className="form-hint"> • @{m.username}</span>}
+                    <span className="form-hint">• Mã đăng nhập: <code>{m.studentId}</code></span>
+                    {m.username && m.username !== m.studentId && (
+                      <span className="form-hint"> • Tên đăng nhập: @{m.username}</span>
+                    )}
                   </div>
                   <span className={`badge ${m.isLocked ? 'badge-rejected' : 'badge-approved'}`}>
                     {m.isLocked ? 'Đang bị khóa' : 'Đang hoạt động'}
                   </span>
                 </div>
                 <div className="form-hint" style={{ marginBottom: '0.5rem' }}>
-                  Tạo lúc: {formatDateTime(m.createdAt)}
+                  Tạo lúc: {formatDateTime(m.createdAt)} • ID nội bộ: {m.id.slice(0, 8)}…
                 </div>
                 {m.isLocked && (
                   <div className="alert alert-error" style={{ marginBottom: '0.6rem' }}>
@@ -621,6 +689,6 @@ export function AdminPage() {
           )}
         </div>
       )}
-    </div>
+    </ManagementShell>
   );
 }

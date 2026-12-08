@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { PlusCircle, Search, SlidersHorizontal } from 'lucide-react';
 import { api, type Category, type Listing, type ListingTypeConfig, type PickupAreaConfig } from '../lib/api';
 import { ListingCard } from '../components/ListingCard';
+import { useAuth, type AuthModalTab } from '../context/AuthContext';
 
-export function HomePage() {
+export function HomePage({ initialAuthTab }: { initialAuthTab?: AuthModalTab }) {
+  const { user, openAuthModal } = useAuth();
+  const [searchParams] = useSearchParams();
   const [listingTypes, setListingTypes] = useState<ListingTypeConfig[]>([
     { code: 'sell', displayName: 'Bán thanh lý', sortOrder: 1, isActive: true },
     { code: 'giveaway', displayName: 'Tặng 0đ', sortOrder: 2, isActive: true },
@@ -53,6 +56,13 @@ export function HomePage() {
       })
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (initialAuthTab && !user) {
+      const redirectTo = searchParams.get('redirect') || undefined;
+      openAuthModal({ tab: initialAuthTab, redirectTo });
+    }
+  }, [initialAuthTab, user, searchParams, openAuthModal]);
 
   useEffect(() => {
     void fetchListings();
@@ -198,10 +208,24 @@ export function HomePage() {
               ? 'Hãy thử từ khóa khác hoặc xóa bớt điều kiện lọc.'
               : 'Hãy trở thành sinh viên UED đầu tiên chia sẻ món đồ thanh lý, tặng 0đ hoặc tìm đồ.'}
           </p>
-          <Link to="/post" className="btn btn-primary btn-sm">
-            <PlusCircle size={15} />
-            Đăng tin ngay
-          </Link>
+          {(!user || user.role === 'student') &&
+            (user ? (
+              <Link to="/post" className="btn btn-primary btn-sm">
+                <PlusCircle size={15} />
+                Đăng tin ngay
+              </Link>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={(e) =>
+                  openAuthModal({ tab: 'login', redirectTo: '/post', triggerEl: e.currentTarget })
+                }
+              >
+                <PlusCircle size={15} />
+                Đăng tin ngay
+              </button>
+            ))}
         </div>
       ) : (
         <div className="listing-grid">

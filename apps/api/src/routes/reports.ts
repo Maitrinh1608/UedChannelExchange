@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { AppContextEnv } from '../types';
-import { requireAuth } from '../lib/auth';
+import { requireAuth, requireStudent } from '../lib/auth';
 import { generateId } from '../lib/crypto';
 import { createReportSchema } from '../lib/validation';
 
@@ -8,7 +8,7 @@ export const reportRoutes = new Hono<AppContextEnv>();
 
 reportRoutes.use('*', requireAuth);
 
-reportRoutes.post('/', async (c) => {
+reportRoutes.post('/', requireStudent, async (c) => {
   const user = c.get('user')!;
   const body = await c.req.json().catch(() => null);
   const parsed = createReportSchema.safeParse(body);

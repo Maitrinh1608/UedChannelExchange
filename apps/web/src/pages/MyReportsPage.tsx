@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api, type ReportItem } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { formatDateTime, getReportStatusLabel } from '../lib/format';
+import { StudentRoleNotice } from '../components/StudentRoleGuard';
 
 export function MyReportsPage() {
   const { user, loading: authLoading } = useAuth();
@@ -17,17 +18,22 @@ export function MyReportsPage() {
       navigate('/login?redirect=/my-reports', { replace: true });
       return;
     }
-    if (user) {
+    if (user && user.role === 'student') {
       api
         .getMyReports()
         .then((res) => setReports(res.reports))
         .catch((err) => setError(err instanceof Error ? err.message : 'Không tải được báo cáo.'))
         .finally(() => setLoading(false));
+    } else if (user) {
+      setLoading(false);
     }
   }, [authLoading, user, navigate]);
 
   if (authLoading || loading) {
     return <div className="empty-state">Đang tải danh sách báo cáo của bạn...</div>;
+  }
+  if (user && user.role !== 'student') {
+    return <StudentRoleNotice user={user} />;
   }
 
   return (

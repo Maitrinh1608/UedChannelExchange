@@ -4,6 +4,7 @@ import { Trash2, Upload } from 'lucide-react';
 import { api, type AttachmentItem, type Category, type ListingTypeConfig, type PickupAreaConfig } from '../lib/api';
 import { FILE_LIMITS, ITEM_CONDITIONS } from '../lib/constants';
 import { useAuth } from '../context/AuthContext';
+import { StudentRoleNotice } from '../components/StudentRoleGuard';
 
 export function PostListingPage() {
   const { id: editId } = useParams<{ id: string }>();
@@ -162,6 +163,9 @@ export function PostListingPage() {
 
   if (authLoading || loadingInit) {
     return <div className="empty-state">Đang chuẩn bị biểu mẫu...</div>;
+  }
+  if (user && user.role !== 'student') {
+    return <StudentRoleNotice user={user} />;
   }
 
   return (

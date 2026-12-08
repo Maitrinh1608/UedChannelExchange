@@ -5,6 +5,7 @@ import { api, type ChatMessage, type ConversationSummary } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { formatDateTime, formatVnd } from '../lib/format';
 import { ReportModal } from '../components/ReportModal';
+import { StudentRoleNotice } from '../components/StudentRoleGuard';
 
 export function MessagesPage() {
   const { conversationId } = useParams<{ conversationId: string }>();
@@ -68,8 +69,10 @@ export function MessagesPage() {
   }, []);
 
   useEffect(() => {
-    if (user) {
+    if (user && user.role === 'student') {
       void loadConversations();
+    } else if (user) {
+      setLoadingList(false);
     }
   }, [user, loadConversations]);
 
@@ -113,6 +116,9 @@ export function MessagesPage() {
 
   if (authLoading || loadingList) {
     return <div className="empty-state">Đang tải hộp thư tin nhắn...</div>;
+  }
+  if (user && user.role !== 'student') {
+    return <StudentRoleNotice user={user} />;
   }
 
   return (

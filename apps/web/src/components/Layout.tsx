@@ -11,12 +11,11 @@ import {
   Settings,
   ShieldCheck,
   User as UserIcon,
-  UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const { user, logout } = useAuth();
+  const { user, loading, logout, openAuthModal } = useAuth();
   const navigate = useNavigate();
 
   async function handleLogout() {
@@ -39,16 +38,45 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <span>Trang chủ</span>
             </NavLink>
 
-            <NavLink
-              to={user ? '/post' : '/login?redirect=/post'}
-              className={({ isActive }) => `nav-link primary-cta${isActive ? ' active' : ''}`}
-            >
-              <PlusCircle size={16} />
-              <span>Đăng tin</span>
-            </NavLink>
-
-            {user ? (
+            {loading ? null : !user ? (
               <>
+                <button
+                  type="button"
+                  className="nav-link primary-cta"
+                  onClick={(e) =>
+                    openAuthModal({
+                      tab: 'login',
+                      redirectTo: '/post',
+                      triggerEl: e.currentTarget,
+                    })
+                  }
+                >
+                  <PlusCircle size={16} />
+                  <span>Đăng tin</span>
+                </button>
+                <button
+                  type="button"
+                  className="nav-link"
+                  onClick={(e) =>
+                    openAuthModal({
+                      tab: 'login',
+                      triggerEl: e.currentTarget,
+                    })
+                  }
+                >
+                  <LogIn size={16} />
+                  <span>Đăng nhập / Đăng ký</span>
+                </button>
+              </>
+            ) : user.role === 'student' ? (
+              <>
+                <NavLink
+                  to="/post"
+                  className={({ isActive }) => `nav-link primary-cta${isActive ? ' active' : ''}`}
+                >
+                  <PlusCircle size={16} />
+                  <span>Đăng tin</span>
+                </NavLink>
                 <NavLink
                   to="/my-listings"
                   className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
@@ -81,24 +109,25 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   )}
                   <span>Hồ sơ</span>
                 </NavLink>
-                {user.role === 'manager' && (
-                  <NavLink
-                    to="/manager"
-                    className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-                  >
-                    <ShieldCheck size={16} />
-                    <span>Quản lý</span>
-                  </NavLink>
-                )}
-                {user.role === 'admin' && (
-                  <NavLink
-                    to="/admin"
-                    className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-                  >
-                    <Settings size={16} />
-                    <span>Quản trị</span>
-                  </NavLink>
-                )}
+                <button
+                  type="button"
+                  className="nav-link"
+                  onClick={handleLogout}
+                  title={`Đăng xuất (${user.fullName})`}
+                >
+                  <LogOut size={16} />
+                  <span>Đăng xuất</span>
+                </button>
+              </>
+            ) : user.role === 'manager' ? (
+              <>
+                <NavLink
+                  to="/manager/listings"
+                  className={({ isActive }) => `nav-link primary-cta${isActive ? ' active' : ''}`}
+                >
+                  <ShieldCheck size={16} />
+                  <span>Quản lý</span>
+                </NavLink>
                 <button
                   type="button"
                   className="nav-link"
@@ -112,19 +141,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
             ) : (
               <>
                 <NavLink
-                  to="/login"
-                  className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+                  to="/admin/listing-types"
+                  className={({ isActive }) => `nav-link primary-cta${isActive ? ' active' : ''}`}
                 >
-                  <LogIn size={16} />
-                  <span>Đăng nhập</span>
+                  <Settings size={16} />
+                  <span>Quản trị</span>
                 </NavLink>
-                <NavLink
-                  to="/register"
-                  className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+                <button
+                  type="button"
+                  className="nav-link"
+                  onClick={handleLogout}
+                  title={`Đăng xuất (${user.fullName})`}
                 >
-                  <UserPlus size={16} />
-                  <span>Đăng ký</span>
-                </NavLink>
+                  <LogOut size={16} />
+                  <span>Đăng xuất</span>
+                </button>
               </>
             )}
           </nav>
@@ -153,15 +184,52 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <li>
                   <Link to="/">Trang chủ</Link>
                 </li>
-                <li>
-                  <Link to={user ? '/post' : '/login?redirect=/post'}>Đăng tin mới</Link>
-                </li>
-                <li>
-                  <Link to={user ? '/messages' : '/login?redirect=/messages'}>Tin nhắn</Link>
-                </li>
-                <li>
-                  <Link to={user ? '/profile' : '/login?redirect=/profile'}>Hồ sơ cá nhân</Link>
-                </li>
+                {!user ? (
+                  <>
+                    <li>
+                      <button
+                        type="button"
+                        className="nav-link"
+                        style={{ padding: 0, fontSize: 'inherit' }}
+                        onClick={(e) =>
+                          openAuthModal({ tab: 'login', redirectTo: '/post', triggerEl: e.currentTarget })
+                        }
+                      >
+                        Đăng tin mới
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        className="nav-link"
+                        style={{ padding: 0, fontSize: 'inherit' }}
+                        onClick={(e) => openAuthModal({ tab: 'login', triggerEl: e.currentTarget })}
+                      >
+                        Đăng nhập / Đăng ký
+                      </button>
+                    </li>
+                  </>
+                ) : user.role === 'student' ? (
+                  <>
+                    <li>
+                      <Link to="/post">Đăng tin mới</Link>
+                    </li>
+                    <li>
+                      <Link to="/messages">Tin nhắn</Link>
+                    </li>
+                    <li>
+                      <Link to="/profile">Hồ sơ cá nhân</Link>
+                    </li>
+                  </>
+                ) : user.role === 'manager' ? (
+                  <li>
+                    <Link to="/manager/listings">Khu vực Quản lý</Link>
+                  </li>
+                ) : (
+                  <li>
+                    <Link to="/admin/listing-types">Khu vực Quản trị</Link>
+                  </li>
+                )}
               </ul>
             </div>
 

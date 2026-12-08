@@ -132,8 +132,19 @@ export const requireManager: MiddlewareHandler<AppContextEnv> = async (c, next) 
   if (!user) {
     return c.json({ error: 'Vui lòng đăng nhập để tiếp tục.' }, 401);
   }
-  if (user.role !== 'manager' && user.role !== 'admin') {
+  if (user.role !== 'manager') {
     return c.json({ error: 'Bạn không có quyền Manager để truy cập chức năng này.' }, 403);
+  }
+  await next();
+};
+
+export const requireStudent: MiddlewareHandler<AppContextEnv> = async (c, next) => {
+  const user = c.get('user');
+  if (!user) {
+    return c.json({ error: 'Vui lòng đăng nhập để thực hiện thao tác này.' }, 401);
+  }
+  if (user.role !== 'student') {
+    return c.json({ error: 'Chức năng này chỉ dành cho tài khoản sinh viên.' }, 403);
   }
   await next();
 };

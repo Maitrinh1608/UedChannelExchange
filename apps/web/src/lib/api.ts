@@ -385,15 +385,17 @@ export const api = {
     request<{ ok: boolean; message: string }>(`/admin/pickup-areas/${id}`, { method: 'DELETE' }),
   adminGetManagers: () => request<{ managers: ManagerAccount[] }>('/admin/managers'),
   adminCreateManager: (payload: {
-    studentId: string;
     fullName: string;
     username?: string;
     password: string;
   }) =>
-    request<{ id: string; message: string }>('/admin/managers', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ id: string; studentId: string; username: string | null; fullName: string; message: string }>(
+      '/admin/managers',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
   adminLockManager: (id: string, locked: boolean, reason?: string) =>
     request<{ ok: boolean; message: string }>(`/admin/managers/${id}/lock`, {
       method: 'PATCH',

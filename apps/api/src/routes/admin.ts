@@ -284,19 +284,23 @@ adminRoutes.delete('/pickup-areas/:id', async (c) => {
 // ─── 4. QUẢN LÝ TÀI KHOẢN MANAGER ───
 
 const createManagerSchema = z.object({
-  studentId: z
-    .string()
-    .trim()
-    .regex(/^[0-9A-Za-z._-]{4,30}$/, 'Mã tài khoản Manager gồm 4-30 ký tự chữ, số, ., _, -'),
   fullName: z.string().trim().min(2, 'Họ tên cần ít nhất 2 ký tự').max(80),
   username: z
     .string()
     .trim()
-    .regex(/^[a-zA-Z0-9._-]{3,30}$/, 'Tên đăng nhập gồm 3-30 ký tự')
+    .regex(/^[a-zA-Z0-9._-]{3,30}$/, 'Tên đăng nhập gồm 3-30 ký tự chữ, số, ., _, -')
     .optional()
     .or(z.literal('')),
   password: z.string().min(8, 'Mật khẩu cần ít nhất 8 ký tự').max(128),
 });
+
+function buildManagerCodeBase(fullName: string): string {
+  const slug = normalizeVietnameseText(fullName)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 18);
+  return `mgr-${slug || 'ued'}`;
+}
 
 const lockAccountSchema = z
   .object({
@@ -360,15 +364,8 @@ adminRoutes.post('/managers', async (c) => {
     return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu Manager không hợp lệ.' }, 400);
   }
 
-  const { studentId, fullName, password } = parsed.data;
+  const { fullName, password } = parsed.data;
   const cleanUsername = parsed.data.username?.trim() || null;
-
-  const dup = await c.env.DB.prepare('SELECT id FROM users WHERE student_id = ?')
-    .bind(studentId)
-    .first<{ id: string }>();
-  if (dup) {
-    return c.json({ error: 'Mã tài khoản này đã tồn tại.' }, 409);
-  }
 
   if (cleanUsername) {
     const dupUser = await c.env.DB.prepare('SELECT id FROM users WHERE username = ?')
@@ -382,17 +379,56 @@ adminRoutes.post('/managers', async (c) => {
   const id = generateId();
   const passwordHash = await hashPassword(password);
   const nowIso = new Date().toISOString();
+  const baseCode = buildManagerCodeBase(fullName);
 
-  await c.env.DB.prepare(
-    `INSERT INTO users (
-      id, student_id, username, full_name, password_hash, role, card_verified, card_verified_at,
-      is_demo, is_locked, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, 'manager', 1, ?, 0, 0, ?, ?)`
-  )
-    .bind(id, studentId, cleanUsername, fullName, passwordHash, nowIso, nowIso, nowIso)
-    .run();
+  // Tự sinh mã Manager duy nhất và xử lý trường hợp tạo đồng thời (retry khi đụng UNIQUE student_id)
+  for (let attempt = 0; attempt < 8; attempt++) {
+    let candidateCode: string;
+    if (attempt === 0) {
+      const existingBase = await c.env.DB.prepare('SELECT id FROM users WHERE student_id = ?')
+        .bind(baseCode)
+        .first<{ id: string }>();
+      candidateCode = existingBase ? `${baseCode}-2` : baseCode;
+    } else if (attempt <= 4) {
+      candidateCode = `${baseCode}-${attempt + 1}`;
+    } else {
+      const randSuffix = crypto.randomUUID().slice(0, 4);
+      candidateCode = `${baseCode}-${randSuffix}`;
+    }
 
-  return c.json({ id, message: 'Đã tạo tài khoản Manager mới.' }, 201);
+    try {
+      await c.env.DB.prepare(
+        `INSERT INTO users (
+          id, student_id, username, full_name, password_hash, role, card_verified, card_verified_at,
+          is_demo, is_locked, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'manager', 1, ?, 0, 0, ?, ?)`
+      )
+        .bind(id, candidateCode, cleanUsername, fullName, passwordHash, nowIso, nowIso, nowIso)
+        .run();
+
+      return c.json(
+        {
+          id,
+          studentId: candidateCode,
+          username: cleanUsername,
+          fullName,
+          message: `Đã tạo tài khoản Manager mới với mã đăng nhập ${candidateCode}.`,
+        },
+        201
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('UNIQUE') && msg.includes('username')) {
+        return c.json({ error: 'Tên đăng nhập này đã được sử dụng.' }, 409);
+      }
+      if (msg.includes('UNIQUE') || msg.includes('SQLITE_CONSTRAINT')) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  return c.json({ error: 'Không thể sinh mã Manager duy nhất lúc này. Vui lòng thử lại.' }, 409);
 });
 
 adminRoutes.patch('/managers/:id/lock', async (c) => {

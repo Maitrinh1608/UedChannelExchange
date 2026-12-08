@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { AppContextEnv } from '../types';
-import { requireAuth } from '../lib/auth';
+import { requireAuth, requireStudent } from '../lib/auth';
 import { generateId } from '../lib/crypto';
 import { fulfillmentUpdateSchema, listingInputSchema } from '../lib/validation';
 
@@ -263,6 +263,41 @@ listingRoutes.get('/listings/:id', async (c) => {
   return c.json({ listing });
 });
 
+async function checkConfigForListing(
+  db: D1Database,
+  data: { type: string; categoryId: string; pickupArea: string },
+  current: { type: string; categoryId: string; pickupArea: string } | null
+): Promise<string | null> {
+  const typeRow = await db
+    .prepare('SELECT code, is_active FROM listing_types WHERE code = ?')
+    .bind(data.type)
+    .first<{ code: string; is_active: number }>();
+  if (!typeRow) return 'Loại bài đăng không hợp lệ.';
+  if (typeRow.is_active !== 1 && current?.type !== data.type) {
+    return 'Loại bài đăng này hiện đang tạm tắt.';
+  }
+
+  const category = await db
+    .prepare('SELECT id, is_active FROM categories WHERE id = ?')
+    .bind(data.categoryId)
+    .first<{ id: string; is_active: number }>();
+  if (!category) return 'Danh mục không tồn tại.';
+  if (category.is_active !== 1 && current?.categoryId !== data.categoryId) {
+    return 'Danh mục này hiện đang tạm tắt.';
+  }
+
+  const areaRow = await db
+    .prepare('SELECT id, is_active FROM pickup_areas WHERE name = ?')
+    .bind(data.pickupArea)
+    .first<{ id: string; is_active: number }>();
+  const keepsOldArea = current?.pickupArea === data.pickupArea;
+  if (!areaRow && !keepsOldArea) return 'Khu vực giao nhận không tồn tại.';
+  if (areaRow && areaRow.is_active !== 1 && !keepsOldArea) {
+    return 'Khu vực giao nhận này hiện đang tạm tắt.';
+  }
+  return null;
+}
+
 async function verifyListingAttachments(
   db: D1Database,
   attachmentIds: string[],
@@ -295,7 +330,7 @@ async function verifyListingAttachments(
   return null;
 }
 
-listingRoutes.post('/listings', requireAuth, async (c) => {
+listingRoutes.post('/listings', requireStudent, async (c) => {
   const user = c.get('user')!;
   const body = await c.req.json().catch(() => null);
   const parsed = listingInputSchema.safeParse(body);
@@ -311,25 +346,9 @@ listingRoutes.post('/listings', requireAuth, async (c) => {
   }
 
   const data = parsed.data;
-  const typeRow = await c.env.DB.prepare('SELECT code, is_active FROM listing_types WHERE code = ?')
-    .bind(data.type)
-    .first<{ code: string; is_active: number }>();
-  if (!typeRow || typeRow.is_active !== 1) {
-    return c.json({ error: 'Loại bài đăng này hiện đang tạm tắt.' }, 400);
-  }
-
-  const category = await c.env.DB.prepare('SELECT id, is_active FROM categories WHERE id = ?')
-    .bind(data.categoryId)
-    .first<{ id: string; is_active: number }>();
-  if (!category || category.is_active !== 1) {
-    return c.json({ error: 'Danh mục không tồn tại hoặc hiện đang tạm tắt.' }, 400);
-  }
-
-  const areaRow = await c.env.DB.prepare('SELECT id, is_active FROM pickup_areas WHERE name = ?')
-    .bind(data.pickupArea)
-    .first<{ id: string; is_active: number }>();
-  if (!areaRow || areaRow.is_active !== 1) {
-    return c.json({ error: 'Khu vực giao nhận không tồn tại hoặc hiện đang tạm tắt.' }, 400);
+  const configError = await checkConfigForListing(c.env.DB, data, null);
+  if (configError) {
+    return c.json({ error: configError }, 400);
   }
 
   const attError = await verifyListingAttachments(c.env.DB, data.attachmentIds, user.id, null);
@@ -386,10 +405,10 @@ listingRoutes.put('/listings/:id', requireAuth, async (c) => {
   const id = c.req.param('id');
 
   const existing = await c.env.DB.prepare(
-    'SELECT id, author_id FROM listings WHERE id = ?'
+    'SELECT id, author_id, type, category_id, pickup_area FROM listings WHERE id = ?'
   )
     .bind(id)
-    .first<{ id: string; author_id: string }>();
+    .first<{ id: string; author_id: string; type: string; category_id: string; pickup_area: string }>();
 
   if (!existing) {
     return c.json({ error: 'Không tìm thấy bài đăng.' }, 404);
@@ -411,6 +430,17 @@ listingRoutes.put('/listings/:id', requireAuth, async (c) => {
   }
 
   const data = parsed.data;
+
+  // Cấu hình đã tắt vẫn được giữ nếu bài cũ đang dùng; chỉ chặn khi đổi sang lựa chọn đang tắt hoặc không tồn tại.
+  const configError = await checkConfigForListing(c.env.DB, data, {
+    type: existing.type,
+    categoryId: existing.category_id,
+    pickupArea: existing.pickup_area,
+  });
+  if (configError) {
+    return c.json({ error: configError }, 400);
+  }
+
   const attError = await verifyListingAttachments(c.env.DB, data.attachmentIds, user.id, id);
   if (attError) {
     return c.json({ error: attError }, 400);

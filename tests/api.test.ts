@@ -229,7 +229,25 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     studentCId = bodyC.user.id;
     studentCCookie = extractCookie(regC);
 
-    // Admin logs in and creates Manager via /api/admin/managers
+    // Seed legacy MANAGER01 directly to verify existing Manager accounts remain intact
+    const now = new Date().toISOString();
+    sqlite
+      .prepare(
+        `INSERT INTO users (id, student_id, username, full_name, password_hash, role, card_verified, card_verified_at, is_demo, is_locked, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'manager', 1, ?, 0, 0, ?, ?)`
+      )
+      .run(
+        'legacy-mgr-1',
+        'MANAGER01',
+        'MANAGER01',
+        'Quản lý UED (Cũ)',
+        await hashPassword('LegacyMgr@2026'),
+        now,
+        now,
+        now
+      );
+
+    // Admin logs in and creates Managers via /api/admin/managers (auto-generated code)
     const loginAdmin = await req('/api/auth/login', {
       method: 'POST',
       json: { studentId: 'ADMIN01', password: 'AdminTestPass@2026' },
@@ -241,18 +259,43 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       method: 'POST',
       cookie: adminCookie,
       json: {
-        studentId: 'MANAGER01',
-        fullName: 'Quản lý UED',
+        fullName: 'Quản lý KTX UED',
         username: 'manager.ued',
         password: 'ManagerPass@2026',
       },
     });
     expect(createMgr.status).toBe(201);
-    managerId = ((await createMgr.json()) as { id: string }).id;
+    const createdMgrBody = (await createMgr.json()) as { id: string; studentId: string };
+    expect(createdMgrBody.studentId).toMatch(/^mgr-quan-ly-ktx-ued$/);
+    managerId = createdMgrBody.id;
 
+    // Creating a second Manager with the same fullName auto-generates a distinct suffix
+    const createMgr2 = await req('/api/admin/managers', {
+      method: 'POST',
+      cookie: adminCookie,
+      json: {
+        fullName: 'Quản lý KTX UED',
+        password: 'ManagerPass@2026',
+      },
+    });
+    expect(createMgr2.status).toBe(201);
+    const createdMgr2Body = (await createMgr2.json()) as { id: string; studentId: string };
+    expect(createdMgr2Body.studentId).toBe('mgr-quan-ly-ktx-ued-2');
+
+    // Legacy MANAGER01 still logs in
+    expect(
+      (
+        await req('/api/auth/login', {
+          method: 'POST',
+          json: { studentId: 'MANAGER01', password: 'LegacyMgr@2026' },
+        })
+      ).status
+    ).toBe(200);
+
+    // Auto-generated Manager logs in with generated code
     const loginMgr = await req('/api/auth/login', {
       method: 'POST',
-      json: { studentId: 'MANAGER01', password: 'ManagerPass@2026' },
+      json: { studentId: createdMgrBody.studentId, password: 'ManagerPass@2026' },
     });
     expect(loginMgr.status).toBe(200);
     managerCookie = extractCookie(loginMgr);
@@ -389,10 +432,26 @@ describe('UedChannelExchange API End-to-End Integration', () => {
   });
 
   it('5. Admin config (rename category, toggle area) updates /api/config & blocks disabled area; RBAC enforced', async () => {
-    // Student cannot call manager or admin APIs; Manager cannot call admin APIs
+    // Student cannot call manager or admin APIs; Manager cannot call admin APIs; Admin cannot call manager APIs or student-only POST
     expect((await req('/api/manager/students', { cookie: studentACookie })).status).toBe(403);
     expect((await req('/api/admin/categories', { cookie: studentACookie })).status).toBe(403);
     expect((await req('/api/admin/categories', { cookie: managerCookie })).status).toBe(403);
+    expect((await req('/api/manager/students', { cookie: adminCookie })).status).toBe(403);
+    expect(
+      (
+        await req('/api/listings', {
+          method: 'POST',
+          cookie: adminCookie,
+          json: {
+            type: 'wanted',
+            title: 'Admin không được đăng bài',
+            categoryId: 'cat-books',
+            description: 'Admin chỉ cấu hình hệ thống.',
+            pickupArea: 'KTX UED',
+          },
+        })
+      ).status
+    ).toBe(403);
 
     // Admin renames a category and disables an area
     const renCat = await req('/api/admin/categories/cat-books', {

@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Check, Lock, Search, ShieldCheck, Unlock, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  Check,
+  ClipboardCheck,
+  Flag,
+  Lock,
+  Search,
+  Unlock,
+  Users,
+  X,
+} from 'lucide-react';
 import { api, type Listing, type ReportItem, type StudentAccount } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -10,12 +19,19 @@ import {
   getModerationLabel,
   getReportStatusLabel,
 } from '../lib/format';
+import { ManagementShell, type SidebarNavItem } from '../components/ManagementShell';
 
-export function ManagerPage() {
-  const { user, loading: authLoading } = useAuth();
-  const navigate = useNavigate();
+export type ManagerSection = 'listings' | 'students' | 'reports';
 
-  const [tab, setTab] = useState<'listings' | 'reports' | 'students'>('listings');
+const MANAGER_NAV_ITEMS: SidebarNavItem[] = [
+  { to: '/manager/listings', label: 'Duyệt bài đăng', icon: <ClipboardCheck size={17} /> },
+  { to: '/manager/students', label: 'Sinh viên', icon: <Users size={17} /> },
+  { to: '/manager/reports', label: 'Báo cáo & minh chứng', icon: <Flag size={17} /> },
+];
+
+export function ManagerPage({ section }: { section: ManagerSection }) {
+  const { user } = useAuth();
+
   const [listingFilter, setListingFilter] = useState('pending');
   const [reportFilter, setReportFilter] = useState('all');
   const [studentQuery, setStudentQuery] = useState('');
@@ -34,20 +50,14 @@ export function ManagerPage() {
     Record<string, { status: 'pending' | 'in_progress' | 'resolved'; note: string }>
   >({});
 
-  useEffect(() => {
-    if (!authLoading && (!user || (user.role !== 'manager' && user.role !== 'admin'))) {
-      navigate('/', { replace: true });
-    }
-  }, [authLoading, user, navigate]);
-
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      if (tab === 'listings') {
+      if (section === 'listings') {
         const res = await api.managerGetListings(listingFilter);
         setListings(res.listings);
-      } else if (tab === 'reports') {
+      } else if (section === 'reports') {
         const res = await api.managerGetReports(reportFilter);
         setReports(res.reports);
         const initial: Record<
@@ -67,10 +77,12 @@ export function ManagerPage() {
     } finally {
       setLoading(false);
     }
-  }, [tab, listingFilter, reportFilter, studentQuery, studentFilter]);
+  }, [section, listingFilter, reportFilter, studentQuery, studentFilter]);
 
   useEffect(() => {
-    if (user?.role === 'manager' || user?.role === 'admin') {
+    setNotice(null);
+    setError(null);
+    if (user?.role === 'manager') {
       void loadData();
     }
   }, [user, loadData]);
@@ -124,50 +136,28 @@ export function ManagerPage() {
     }
   }
 
-  if (authLoading || !user || (user.role !== 'manager' && user.role !== 'admin')) {
-    return <div className="empty-state">Đang kiểm tra quyền Manager...</div>;
-  }
+  const sectionHeading =
+    section === 'listings'
+      ? 'Duyệt bài đăng'
+      : section === 'students'
+        ? 'Quản lý Sinh viên'
+        : 'Báo cáo & minh chứng';
 
   return (
-    <div>
-      <div className="row" style={{ marginBottom: '0.35rem' }}>
-        <ShieldCheck size={24} color="#123a6d" />
-        <h1 className="page-heading" style={{ margin: 0 }}>
-          Trang Quản lý (Manager)
-        </h1>
-      </div>
+    <ManagementShell
+      requiredRole="manager"
+      portalTitle="Khu vực Quản lý"
+      navItems={MANAGER_NAV_ITEMS}
+    >
+      <h1 className="page-heading">{sectionHeading}</h1>
       <p className="page-sub">
-        Duyệt bài đăng sinh viên trước khi công khai và xử lý báo cáo kèm minh chứng riêng tư.
+        Duyệt bài đăng sinh viên trước khi công khai, quản lý tài khoản sinh viên và xử lý báo cáo.
       </p>
-
-      <div className="tabs">
-        <button
-          type="button"
-          className={`tab-btn${tab === 'listings' ? ' active' : ''}`}
-          onClick={() => setTab('listings')}
-        >
-          Duyệt bài đăng
-        </button>
-        <button
-          type="button"
-          className={`tab-btn${tab === 'reports' ? ' active' : ''}`}
-          onClick={() => setTab('reports')}
-        >
-          Xử lý báo cáo
-        </button>
-        <button
-          type="button"
-          className={`tab-btn${tab === 'students' ? ' active' : ''}`}
-          onClick={() => setTab('students')}
-        >
-          Sinh viên
-        </button>
-      </div>
 
       {error && <div className="alert alert-error">{error}</div>}
       {notice && <div className="alert alert-success">{notice}</div>}
 
-      {tab === 'students' ? (
+      {section === 'students' ? (
         <div>
           <div className="search-panel">
             <div className="row">
@@ -270,7 +260,7 @@ export function ManagerPage() {
             </div>
           )}
         </div>
-      ) : tab === 'listings' ? (
+      ) : section === 'listings' ? (
         <div>
           <div className="row" style={{ marginBottom: '0.85rem' }}>
             {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (
@@ -530,6 +520,6 @@ export function ManagerPage() {
           )}
         </div>
       )}
-    </div>
+    </ManagementShell>
   );
 }

@@ -14,7 +14,7 @@ import { ReportModal } from '../components/ReportModal';
 
 export function ListingDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
+  const { user, openAuthModal } = useAuth();
   const navigate = useNavigate();
 
   const [listing, setListing] = useState<Listing | null>(null);
@@ -46,12 +46,8 @@ export function ListingDetailPage() {
     void loadListing();
   }, [loadListing]);
 
-  async function handleStartChat() {
+  async function startChatFlow() {
     if (!listing) return;
-    if (!user) {
-      navigate(`/login?redirect=${encodeURIComponent(`/listings/${listing.id}`)}`);
-      return;
-    }
     setActionError(null);
     setStartingChat(true);
     try {
@@ -62,6 +58,25 @@ export function ListingDetailPage() {
     } finally {
       setStartingChat(false);
     }
+  }
+
+  async function handleStartChat(e: React.MouseEvent<HTMLButtonElement>) {
+    if (!listing) return;
+    if (!user) {
+      openAuthModal({
+        tab: 'login',
+        triggerEl: e.currentTarget,
+        onStudentSuccess: () => {
+          void startChatFlow();
+        },
+      });
+      return;
+    }
+    if (user.role !== 'student') {
+      setActionError('Chỉ tài khoản sinh viên mới có thể nhắn tin trao đổi.');
+      return;
+    }
+    await startChatFlow();
   }
 
   async function handleFulfillmentChange(nextStatus: 'available' | 'reserved' | 'completed') {
@@ -259,9 +274,17 @@ export function ListingDetailPage() {
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => {
+                onClick={(e) => {
                   if (!user) {
-                    navigate(`/login?redirect=${encodeURIComponent(`/listings/${listing.id}`)}`);
+                    openAuthModal({
+                      tab: 'login',
+                      triggerEl: e.currentTarget,
+                      onStudentSuccess: () => setShowReportModal(true),
+                    });
+                    return;
+                  }
+                  if (user.role !== 'student') {
+                    setActionError('Chỉ tài khoản sinh viên mới có thể gửi báo cáo.');
                     return;
                   }
                   setShowReportModal(true);
