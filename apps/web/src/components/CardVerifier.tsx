@@ -164,15 +164,18 @@ export function CardVerifier({ studentId, onVerified, disabled }: CardVerifierPr
 
   return (
     <div className="card-cream" style={{ marginTop: '1rem' }}>
-      <h3 style={{ margin: '0 0 0.35rem', fontSize: '1.02rem', color: '#123a6d' }}>
-        Bước 2: Đối chiếu thẻ sinh viên UED (xử lý tại trình duyệt)
+      <h3 style={{ margin: '0 0 0.4rem', fontSize: '1.02rem', color: '#123a6d' }}>
+        Bước 2: Đối chiếu thẻ sinh viên UED
       </h3>
-      <p className="form-hint" style={{ marginTop: 0 }}>
-        Ảnh hoặc tệp PDF thẻ chỉ được đọc ngay trên thiết bị của bạn bằng PDF.js và Tesseract.js,{' '}
-        <strong>không tải lên máy chủ và không lưu lại</strong>.
+      <p style={{ margin: '0 0 0.35rem', fontSize: '0.88rem', color: '#182433' }}>
+        Hướng dẫn: Chụp rõ mặt thẻ có tên trường và mã sinh viên. Nếu dùng ảnh chụp màn hình, hãy
+        cắt sát viền thẻ trước khi tải lên.
+      </p>
+      <p className="form-hint" style={{ margin: '0 0 0.6rem' }}>
+        Ảnh và PDF được đọc trên thiết bị của bạn, không được gửi lên máy chủ.
       </p>
 
-      <div className="tabs" style={{ marginTop: '0.6rem' }}>
+      <div className="tabs" style={{ marginTop: '0.4rem' }}>
         <button
           type="button"
           className={`tab-btn${mode === 'image' ? ' active' : ''}`}

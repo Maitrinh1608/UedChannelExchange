@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
+  ChevronDown,
   Flag,
   Home,
   LogIn,
@@ -17,11 +18,39 @@ import { useAuth } from '../context/AuthContext';
 export function Layout({ children }: { children: React.ReactNode }) {
   const { user, loading, logout, openAuthModal } = useAuth();
   const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatarUrl]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
 
   async function handleLogout() {
+    setMenuOpen(false);
     navigate('/', { replace: true });
     await logout();
   }
+
+  const initialChar = (user?.fullName || 'U').trim().charAt(0).toUpperCase();
 
   return (
     <div className="app-shell">
@@ -98,26 +127,54 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   <Flag size={16} />
                   <span>Báo cáo</span>
                 </NavLink>
-                <NavLink
-                  to="/profile"
-                  className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-                >
-                  {user.avatarUrl ? (
-                    <img src={user.avatarUrl} alt={user.fullName} className="nav-avatar" />
-                  ) : (
-                    <UserIcon size={16} />
+                <div className="account-menu-wrap" ref={menuRef}>
+                  <button
+                    type="button"
+                    className="nav-link account-trigger"
+                    aria-haspopup="menu"
+                    aria-expanded={menuOpen}
+                    onClick={() => setMenuOpen((prev) => !prev)}
+                  >
+                    {user.avatarUrl && !avatarFailed ? (
+                      <img
+                        src={user.avatarUrl}
+                        alt={user.fullName}
+                        className="nav-avatar"
+                        onError={() => setAvatarFailed(true)}
+                      />
+                    ) : (
+                      <span className="nav-avatar-fallback" aria-hidden="true">
+                        {initialChar}
+                      </span>
+                    )}
+                    <span className="account-name">{user.fullName}</span>
+                    <ChevronDown size={15} />
+                  </button>
+
+                  {menuOpen && (
+                    <div className="account-dropdown" role="menu">
+                      <div className="account-dropdown-header">{user.fullName}</div>
+                      <Link
+                        to="/profile"
+                        role="menuitem"
+                        className="account-dropdown-item"
+                        onClick={() => setMenuOpen(false)}
+                      >
+                        <UserIcon size={15} />
+                        <span>Hồ sơ cá nhân</span>
+                      </Link>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="account-dropdown-item danger"
+                        onClick={handleLogout}
+                      >
+                        <LogOut size={15} />
+                        <span>Đăng xuất</span>
+                      </button>
+                    </div>
                   )}
-                  <span>Hồ sơ</span>
-                </NavLink>
-                <button
-                  type="button"
-                  className="nav-link"
-                  onClick={handleLogout}
-                  title={`Đăng xuất (${user.fullName})`}
-                >
-                  <LogOut size={16} />
-                  <span>Đăng xuất</span>
-                </button>
+                </div>
               </>
             ) : user.role === 'manager' ? (
               <>
