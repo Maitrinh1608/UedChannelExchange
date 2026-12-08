@@ -11,6 +11,8 @@ export interface CardMatchResult {
   studentIdMatched: boolean;
   method: 'pdf-text' | 'pdf-ocr' | 'image-ocr';
   message: string;
+  extractedClassName?: string | null;
+  extractedMajorName?: string | null;
 }
 
 export interface ProgressUpdate {
@@ -48,6 +50,32 @@ function checkStudentIdExact(rawText: string, expectedStudentId: string): boolea
   return pattern.test(rawText);
 }
 
+function extractCardClassAndMajor(rawText: string): {
+  extractedClassName: string | null;
+  extractedMajorName: string | null;
+} {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  let extractedClassName: string | null = null;
+  let extractedMajorName: string | null = null;
+
+  for (const line of lines) {
+    if (!extractedClassName) {
+      const mClass = line.match(/(?:l[ớơo]p(?:\s*sh)?|class)\s*[:\-–]\s*([^\n,;]{2,40})/i);
+      if (mClass?.[1]) extractedClassName = mClass[1].trim();
+    }
+    if (!extractedMajorName) {
+      const mMajor = line.match(/(?:ng[àa]nh(?:\s*h[ọo]c)?|khoa|major)\s*[:\-–]\s*([^\n,;]{2,80})/i);
+      if (mMajor?.[1]) extractedMajorName = mMajor[1].trim();
+    }
+  }
+
+  return { extractedClassName, extractedMajorName };
+}
+
 export function evaluateCardText(
   rawText: string,
   expectedStudentId: string,
@@ -69,12 +97,15 @@ export function evaluateCardText(
   const studentIdMatched = checkStudentIdExact(trimmed, expectedStudentId);
 
   if (universityMatched && studentIdMatched) {
+    const { extractedClassName, extractedMajorName } = extractCardClassAndMajor(trimmed);
     return {
       matched: true,
       universityMatched: true,
       studentIdMatched: true,
       method,
       message: 'Đã đối chiếu thông tin thẻ',
+      extractedClassName,
+      extractedMajorName,
     };
   }
 

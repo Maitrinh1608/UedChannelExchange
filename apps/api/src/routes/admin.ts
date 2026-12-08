@@ -1,0 +1,432 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { AppContextEnv } from '../types';
+import { requireAdmin } from '../lib/auth';
+import { generateId, hashPassword } from '../lib/crypto';
+import { normalizeVietnameseText } from '../lib/card-matcher';
+
+export const adminRoutes = new Hono<AppContextEnv>();
+
+adminRoutes.use('*', requireAdmin);
+
+function toSlug(name: string): string {
+  return normalizeVietnameseText(name).replace(/\s+/g, '-').slice(0, 60) || 'muc-moi';
+}
+
+// ─── 1. LOẠI BÀI ĐĂNG (chỉ cho sửa 3 loại cố định sell / giveaway / wanted) ───
+
+const updateListingTypeSchema = z.object({
+  displayName: z.string().trim().min(2, 'Tên hiển thị cần ít nhất 2 ký tự').max(60),
+  sortOrder: z.number().int().min(0).max(999),
+  isActive: z.boolean(),
+});
+
+adminRoutes.get('/listing-types', async (c) => {
+  const res = await c.env.DB.prepare(
+    `SELECT lt.code, lt.display_name, lt.sort_order, lt.is_active, lt.updated_at,
+            (SELECT COUNT(*) FROM listings l WHERE l.type = lt.code) AS listing_count
+     FROM listing_types lt
+     ORDER BY lt.sort_order ASC`
+  ).all<{
+    code: 'sell' | 'giveaway' | 'wanted';
+    display_name: string;
+    sort_order: number;
+    is_active: number;
+    updated_at: string;
+    listing_count: number;
+  }>();
+
+  return c.json({
+    listingTypes: (res.results || []).map((r) => ({
+      code: r.code,
+      displayName: r.display_name,
+      sortOrder: r.sort_order,
+      isActive: r.is_active === 1,
+      listingCount: r.listing_count,
+      updatedAt: r.updated_at,
+    })),
+  });
+});
+
+adminRoutes.patch('/listing-types/:code', async (c) => {
+  const code = c.req.param('code');
+  if (code !== 'sell' && code !== 'giveaway' && code !== 'wanted') {
+    return c.json({ error: 'Chỉ hỗ trợ chỉnh sửa 3 loại bài đăng cố định (sell, giveaway, wanted).' }, 400);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = updateListingTypeSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu không hợp lệ.' }, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare(
+    `UPDATE listing_types SET display_name = ?, sort_order = ?, is_active = ?, updated_at = ? WHERE code = ?`
+  )
+    .bind(parsed.data.displayName, parsed.data.sortOrder, parsed.data.isActive ? 1 : 0, nowIso, code)
+    .run();
+
+  return c.json({ ok: true, message: 'Đã cập nhật cấu hình loại bài đăng.' });
+});
+
+// ─── 2. DANH MỤC ĐỒ DÙNG ───
+
+const categorySchema = z.object({
+  name: z.string().trim().min(2, 'Tên danh mục cần ít nhất 2 ký tự').max(80),
+  sortOrder: z.number().int().min(0).max(999).default(10),
+  isActive: z.boolean().default(true),
+});
+
+adminRoutes.get('/categories', async (c) => {
+  const res = await c.env.DB.prepare(
+    `SELECT c.id, c.slug, c.name, c.sort_order, c.is_active,
+            (SELECT COUNT(*) FROM listings l WHERE l.category_id = c.id) AS listing_count
+     FROM categories c
+     ORDER BY c.sort_order ASC, c.name ASC`
+  ).all<{
+    id: string;
+    slug: string;
+    name: string;
+    sort_order: number;
+    is_active: number;
+    listing_count: number;
+  }>();
+
+  return c.json({
+    categories: (res.results || []).map((r) => ({
+      id: r.id,
+      slug: r.slug,
+      name: r.name,
+      sortOrder: r.sort_order,
+      isActive: r.is_active === 1,
+      listingCount: r.listing_count,
+    })),
+  });
+});
+
+adminRoutes.post('/categories', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = categorySchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu danh mục không hợp lệ.' }, 400);
+  }
+
+  const id = `cat-${generateId().slice(0, 8)}`;
+  const slug = `${toSlug(parsed.data.name)}-${id.slice(-4)}`;
+
+  await c.env.DB.prepare(
+    `INSERT INTO categories (id, slug, name, sort_order, is_active) VALUES (?, ?, ?, ?, ?)`
+  )
+    .bind(id, slug, parsed.data.name, parsed.data.sortOrder, parsed.data.isActive ? 1 : 0)
+    .run();
+
+  return c.json({ id, message: 'Đã thêm danh mục mới.' }, 201);
+});
+
+adminRoutes.patch('/categories/:id', async (c) => {
+  const id = c.req.param('id');
+  const existing = await c.env.DB.prepare('SELECT id FROM categories WHERE id = ?')
+    .bind(id)
+    .first<{ id: string }>();
+  if (!existing) return c.json({ error: 'Không tìm thấy danh mục.' }, 404);
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = categorySchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu danh mục không hợp lệ.' }, 400);
+  }
+
+  await c.env.DB.prepare(
+    `UPDATE categories SET name = ?, sort_order = ?, is_active = ? WHERE id = ?`
+  )
+    .bind(parsed.data.name, parsed.data.sortOrder, parsed.data.isActive ? 1 : 0, id)
+    .run();
+
+  return c.json({ ok: true, message: 'Đã cập nhật danh mục.' });
+});
+
+adminRoutes.delete('/categories/:id', async (c) => {
+  const id = c.req.param('id');
+  const countRow = await c.env.DB.prepare('SELECT COUNT(*) AS cnt FROM listings WHERE category_id = ?')
+    .bind(id)
+    .first<{ cnt: number }>();
+
+  if ((countRow?.cnt || 0) > 0) {
+    return c.json(
+      { error: 'Không thể xóa cứng danh mục đang có bài đăng sử dụng. Hãy tắt hiển thị thay thế.' },
+      409
+    );
+  }
+
+  await c.env.DB.prepare('DELETE FROM categories WHERE id = ?').bind(id).run();
+  return c.json({ ok: true, message: 'Đã xóa danh mục.' });
+});
+
+// ─── 3. KHU VỰC GIAO NHẬN ───
+
+const pickupAreaSchema = z.object({
+  name: z.string().trim().min(2, 'Tên khu vực cần ít nhất 2 ký tự').max(80),
+  sortOrder: z.number().int().min(0).max(999).default(10),
+  isActive: z.boolean().default(true),
+});
+
+adminRoutes.get('/pickup-areas', async (c) => {
+  const res = await c.env.DB.prepare(
+    `SELECT p.id, p.name, p.sort_order, p.is_active,
+            (SELECT COUNT(*) FROM listings l WHERE l.pickup_area = p.name) AS listing_count
+     FROM pickup_areas p
+     ORDER BY p.sort_order ASC, p.name ASC`
+  ).all<{
+    id: string;
+    name: string;
+    sort_order: number;
+    is_active: number;
+    listing_count: number;
+  }>();
+
+  return c.json({
+    pickupAreas: (res.results || []).map((r) => ({
+      id: r.id,
+      name: r.name,
+      sortOrder: r.sort_order,
+      isActive: r.is_active === 1,
+      listingCount: r.listing_count,
+    })),
+  });
+});
+
+adminRoutes.post('/pickup-areas', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = pickupAreaSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu khu vực không hợp lệ.' }, 400);
+  }
+
+  const dup = await c.env.DB.prepare('SELECT id FROM pickup_areas WHERE name = ?')
+    .bind(parsed.data.name)
+    .first<{ id: string }>();
+  if (dup) {
+    return c.json({ error: 'Tên khu vực giao nhận này đã tồn tại.' }, 409);
+  }
+
+  const id = `area-${generateId().slice(0, 8)}`;
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare(
+    `INSERT INTO pickup_areas (id, name, sort_order, is_active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+    .bind(id, parsed.data.name, parsed.data.sortOrder, parsed.data.isActive ? 1 : 0, nowIso, nowIso)
+    .run();
+
+  return c.json({ id, message: 'Đã thêm khu vực giao nhận mới.' }, 201);
+});
+
+adminRoutes.patch('/pickup-areas/:id', async (c) => {
+  const id = c.req.param('id');
+  const existing = await c.env.DB.prepare('SELECT id, name FROM pickup_areas WHERE id = ?')
+    .bind(id)
+    .first<{ id: string; name: string }>();
+  if (!existing) return c.json({ error: 'Không tìm thấy khu vực.' }, 404);
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = pickupAreaSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu khu vực không hợp lệ.' }, 400);
+  }
+
+  const dup = await c.env.DB.prepare('SELECT id FROM pickup_areas WHERE name = ? AND id != ?')
+    .bind(parsed.data.name, id)
+    .first<{ id: string }>();
+  if (dup) {
+    return c.json({ error: 'Tên khu vực giao nhận này đã tồn tại.' }, 409);
+  }
+
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare(
+    `UPDATE pickup_areas SET name = ?, sort_order = ?, is_active = ?, updated_at = ? WHERE id = ?`
+  )
+    .bind(parsed.data.name, parsed.data.sortOrder, parsed.data.isActive ? 1 : 0, nowIso, id)
+    .run();
+
+  // Nếu đổi tên khu vực, đồng bộ giá trị pickup_area trên bài đăng cũ để bộ lọc vẫn tìm thấy
+  if (existing.name !== parsed.data.name) {
+    await c.env.DB.prepare('UPDATE listings SET pickup_area = ? WHERE pickup_area = ?')
+      .bind(parsed.data.name, existing.name)
+      .run();
+  }
+
+  return c.json({ ok: true, message: 'Đã cập nhật khu vực giao nhận.' });
+});
+
+adminRoutes.delete('/pickup-areas/:id', async (c) => {
+  const id = c.req.param('id');
+  const existing = await c.env.DB.prepare('SELECT id, name FROM pickup_areas WHERE id = ?')
+    .bind(id)
+    .first<{ id: string; name: string }>();
+  if (!existing) return c.json({ error: 'Không tìm thấy khu vực.' }, 404);
+
+  const countRow = await c.env.DB.prepare('SELECT COUNT(*) AS cnt FROM listings WHERE pickup_area = ?')
+    .bind(existing.name)
+    .first<{ cnt: number }>();
+
+  if ((countRow?.cnt || 0) > 0) {
+    return c.json(
+      { error: 'Không thể xóa cứng khu vực đang có bài đăng sử dụng. Hãy tắt hiển thị thay thế.' },
+      409
+    );
+  }
+
+  await c.env.DB.prepare('DELETE FROM pickup_areas WHERE id = ?').bind(id).run();
+  return c.json({ ok: true, message: 'Đã xóa khu vực.' });
+});
+
+// ─── 4. QUẢN LÝ TÀI KHOẢN MANAGER ───
+
+const createManagerSchema = z.object({
+  studentId: z
+    .string()
+    .trim()
+    .regex(/^[0-9A-Za-z._-]{4,30}$/, 'Mã tài khoản Manager gồm 4-30 ký tự chữ, số, ., _, -'),
+  fullName: z.string().trim().min(2, 'Họ tên cần ít nhất 2 ký tự').max(80),
+  username: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9._-]{3,30}$/, 'Tên đăng nhập gồm 3-30 ký tự')
+    .optional()
+    .or(z.literal('')),
+  password: z.string().min(8, 'Mật khẩu cần ít nhất 8 ký tự').max(128),
+});
+
+const lockAccountSchema = z
+  .object({
+    locked: z.boolean(),
+    reason: z.string().trim().max(500).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.locked && (!val.reason || val.reason.trim().length < 5)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['reason'],
+        message: 'Khi khóa tài khoản, vui lòng nhập lý do rõ ràng (ít nhất 5 ký tự).',
+      });
+    }
+  });
+
+adminRoutes.get('/managers', async (c) => {
+  const res = await c.env.DB.prepare(
+    `SELECT u.id, u.student_id, u.username, u.full_name, u.email, u.phone,
+            u.is_locked, u.lock_reason, u.locked_at, u.created_at,
+            lb.full_name AS locked_by_name
+     FROM users u
+     LEFT JOIN users lb ON lb.id = u.locked_by
+     WHERE u.role = 'manager'
+     ORDER BY u.created_at DESC`
+  ).all<{
+    id: string;
+    student_id: string;
+    username: string | null;
+    full_name: string;
+    email: string | null;
+    phone: string | null;
+    is_locked: number;
+    lock_reason: string | null;
+    locked_at: string | null;
+    created_at: string;
+    locked_by_name: string | null;
+  }>();
+
+  return c.json({
+    managers: (res.results || []).map((r) => ({
+      id: r.id,
+      studentId: r.student_id,
+      username: r.username,
+      fullName: r.full_name,
+      email: r.email,
+      phone: r.phone,
+      isLocked: r.is_locked === 1,
+      lockReason: r.lock_reason,
+      lockedAt: r.locked_at,
+      lockedByName: r.locked_by_name,
+      createdAt: r.created_at,
+    })),
+  });
+});
+
+adminRoutes.post('/managers', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = createManagerSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu Manager không hợp lệ.' }, 400);
+  }
+
+  const { studentId, fullName, password } = parsed.data;
+  const cleanUsername = parsed.data.username?.trim() || null;
+
+  const dup = await c.env.DB.prepare('SELECT id FROM users WHERE student_id = ?')
+    .bind(studentId)
+    .first<{ id: string }>();
+  if (dup) {
+    return c.json({ error: 'Mã tài khoản này đã tồn tại.' }, 409);
+  }
+
+  if (cleanUsername) {
+    const dupUser = await c.env.DB.prepare('SELECT id FROM users WHERE username = ?')
+      .bind(cleanUsername)
+      .first<{ id: string }>();
+    if (dupUser) {
+      return c.json({ error: 'Tên đăng nhập này đã được sử dụng.' }, 409);
+    }
+  }
+
+  const id = generateId();
+  const passwordHash = await hashPassword(password);
+  const nowIso = new Date().toISOString();
+
+  await c.env.DB.prepare(
+    `INSERT INTO users (
+      id, student_id, username, full_name, password_hash, role, card_verified, card_verified_at,
+      is_demo, is_locked, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 'manager', 1, ?, 0, 0, ?, ?)`
+  )
+    .bind(id, studentId, cleanUsername, fullName, passwordHash, nowIso, nowIso, nowIso)
+    .run();
+
+  return c.json({ id, message: 'Đã tạo tài khoản Manager mới.' }, 201);
+});
+
+adminRoutes.patch('/managers/:id/lock', async (c) => {
+  const admin = c.get('user')!;
+  const targetId = c.req.param('id');
+
+  const target = await c.env.DB.prepare('SELECT id, role FROM users WHERE id = ?')
+    .bind(targetId)
+    .first<{ id: string; role: string }>();
+  if (!target || target.role !== 'manager') {
+    return c.json({ error: 'Không tìm thấy tài khoản Manager.' }, 404);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = lockAccountSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Dữ liệu không hợp lệ.' }, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  if (parsed.data.locked) {
+    await c.env.DB.prepare(
+      `UPDATE users SET is_locked = 1, lock_reason = ?, locked_by = ?, locked_at = ?, updated_at = ? WHERE id = ?`
+    )
+      .bind(parsed.data.reason!.trim(), admin.id, nowIso, nowIso, targetId)
+      .run();
+    await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
+    return c.json({ ok: true, message: 'Đã khóa tài khoản Manager và thu hồi phiên đăng nhập.' });
+  }
+
+  await c.env.DB.prepare(
+    `UPDATE users SET is_locked = 0, lock_reason = NULL, locked_by = NULL, locked_at = NULL, updated_at = ? WHERE id = ?`
+  )
+    .bind(nowIso, targetId)
+    .run();
+  return c.json({ ok: true, message: 'Đã mở khóa tài khoản Manager.' });
+});

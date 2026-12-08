@@ -69,7 +69,9 @@ export const attachAuthMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
     const nowIso = new Date().toISOString();
 
     const row = await c.env.DB.prepare(
-      `SELECT s.id AS session_id, u.id, u.student_id, u.full_name, u.role, u.card_verified, u.card_verified_at
+      `SELECT s.id AS session_id, u.id, u.student_id, u.username, u.full_name, u.class_name, u.major_name,
+              u.phone, u.has_zalo, u.email, u.avatar_attachment_id, u.role, u.card_verified, u.card_verified_at,
+              u.is_locked
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?`
@@ -79,17 +81,33 @@ export const attachAuthMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
         session_id: string;
         id: string;
         student_id: string;
+        username: string | null;
         full_name: string;
-        role: 'student' | 'manager';
+        class_name: string | null;
+        major_name: string | null;
+        phone: string | null;
+        has_zalo: number;
+        email: string | null;
+        avatar_attachment_id: string | null;
+        role: 'student' | 'manager' | 'admin';
         card_verified: number;
         card_verified_at: string | null;
+        is_locked: number;
       }>();
 
-    if (row) {
+    if (row && row.is_locked !== 1) {
       const user: AuthUser = {
         id: row.id,
         studentId: row.student_id,
+        username: row.username,
         fullName: row.full_name,
+        className: row.class_name,
+        majorName: row.major_name,
+        phone: row.phone,
+        hasZalo: row.has_zalo === 1,
+        email: row.email,
+        avatarAttachmentId: row.avatar_attachment_id,
+        avatarUrl: row.avatar_attachment_id ? `/api/files/${row.avatar_attachment_id}` : null,
         role: row.role,
         cardVerified: row.card_verified === 1,
         cardVerifiedAt: row.card_verified_at,
@@ -114,8 +132,19 @@ export const requireManager: MiddlewareHandler<AppContextEnv> = async (c, next) 
   if (!user) {
     return c.json({ error: 'Vui lòng đăng nhập để tiếp tục.' }, 401);
   }
-  if (user.role !== 'manager') {
+  if (user.role !== 'manager' && user.role !== 'admin') {
     return c.json({ error: 'Bạn không có quyền Manager để truy cập chức năng này.' }, 403);
+  }
+  await next();
+};
+
+export const requireAdmin: MiddlewareHandler<AppContextEnv> = async (c, next) => {
+  const user = c.get('user');
+  if (!user) {
+    return c.json({ error: 'Vui lòng đăng nhập để tiếp tục.' }, 401);
+  }
+  if (user.role !== 'admin') {
+    return c.json({ error: 'Chỉ tài khoản Admin mới có quyền truy cập chức năng quản trị này.' }, 403);
   }
   await next();
 };

@@ -13,8 +13,8 @@
     "test": "vitest run",
     "db:migrate:local": "wrangler d1 migrations apply ued-channel-exchange-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply ued-channel-exchange-db --remote",
+    "admin:create": "node scripts/create-admin.mjs",
     "manager:create": "node scripts/create-manager.mjs",
-    "demo:cards": "node scripts/generate-demo-cards.mjs",
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {

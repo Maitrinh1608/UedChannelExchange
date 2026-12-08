@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MapPin, Tag, User as UserIcon } from 'lucide-react';
 import type { Listing } from '../lib/api';
@@ -9,16 +10,22 @@ import {
 
 export function ListingCard({ listing }: { listing: Listing }) {
   const thumb = listing.images[0]?.url;
+  const [imgFailed, setImgFailed] = useState(false);
 
   return (
     <Link to={`/listings/${listing.id}`} className="listing-card">
       <div className="listing-thumb">
-        {thumb ? (
-          <img src={thumb} alt={listing.title} loading="lazy" />
+        {thumb && !imgFailed ? (
+          <img
+            src={thumb}
+            alt={listing.title}
+            loading="lazy"
+            onError={() => setImgFailed(true)}
+          />
         ) : (
           <div style={{ padding: '1rem', textAlign: 'center' }}>
             <div style={{ fontWeight: 700, color: '#14532d', marginBottom: 4 }}>
-              {listing.type === 'wanted' ? 'Tin tìm đồ' : 'UedChannelExchange'}
+              {listing.type === 'wanted' ? 'Tin tìm đồ' : 'Chưa có ảnh hiển thị'}
             </div>
             <div style={{ fontSize: '0.8rem' }}>{listing.categoryName}</div>
           </div>
@@ -33,7 +40,6 @@ export function ListingCard({ listing }: { listing: Listing }) {
           <span className={`badge badge-${listing.fulfillmentStatus}`}>
             {getFulfillmentLabel(listing.fulfillmentStatus, listing.type)}
           </span>
-          {listing.isDemo && <span className="badge badge-demo">Dữ liệu demo</span>}
         </div>
 
         <h3 className="listing-title">{listing.title}</h3>

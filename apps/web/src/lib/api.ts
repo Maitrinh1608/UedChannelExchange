@@ -11,8 +11,16 @@ export class ApiError extends Error {
 export interface User {
   id: string;
   studentId: string;
+  username: string | null;
   fullName: string;
-  role: 'student' | 'manager';
+  className: string | null;
+  majorName: string | null;
+  phone: string | null;
+  hasZalo: boolean;
+  email: string | null;
+  avatarAttachmentId: string | null;
+  avatarUrl: string | null;
+  role: 'student' | 'manager' | 'admin';
   cardVerified: boolean;
   cardVerifiedAt: string | null;
 }
@@ -21,6 +29,59 @@ export interface Category {
   id: string;
   slug: string;
   name: string;
+  sortOrder?: number;
+  isActive?: boolean;
+  listingCount?: number;
+}
+
+export interface ListingTypeConfig {
+  code: 'sell' | 'giveaway' | 'wanted';
+  displayName: string;
+  sortOrder: number;
+  isActive: boolean;
+  listingCount?: number;
+}
+
+export interface PickupAreaConfig {
+  id: string;
+  name: string;
+  sortOrder: number;
+  isActive: boolean;
+  listingCount?: number;
+}
+
+export interface ManagerAccount {
+  id: string;
+  studentId: string;
+  username: string | null;
+  fullName: string;
+  email: string | null;
+  phone: string | null;
+  isLocked: boolean;
+  lockReason: string | null;
+  lockedAt: string | null;
+  lockedByName: string | null;
+  createdAt: string;
+}
+
+export interface StudentAccount {
+  id: string;
+  studentId: string;
+  username: string | null;
+  fullName: string;
+  className: string | null;
+  majorName: string | null;
+  phone: string | null;
+  hasZalo: boolean;
+  email: string | null;
+  cardVerified: boolean;
+  cardVerifiedAt: string | null;
+  isLocked: boolean;
+  lockReason: string | null;
+  lockedAt: string | null;
+  lockedByName: string | null;
+  listingCount: number;
+  createdAt: string;
 }
 
 export interface AttachmentItem {
@@ -119,12 +180,41 @@ export const api = {
   register: (payload: {
     fullName: string;
     studentId: string;
+    username?: string;
+    className?: string;
+    majorName?: string;
+    phone?: string;
+    hasZalo?: boolean;
+    email?: string;
     password: string;
     confirmPassword: string;
     cardVerified: true;
   }) =>
     request<{ message: string; user: User }>('/auth/register', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateProfile: (payload: {
+    fullName: string;
+    username?: string | null;
+    className?: string | null;
+    majorName?: string | null;
+    phone?: string | null;
+    hasZalo?: boolean;
+    email?: string | null;
+    avatarAttachmentId?: string | null;
+  }) =>
+    request<{ message: string; user: User }>('/auth/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  changePassword: (payload: {
+    currentPassword: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) =>
+    request<{ message: string }>('/auth/password', {
+      method: 'PUT',
       body: JSON.stringify(payload),
     }),
   login: (payload: { studentId: string; password: string }) =>
@@ -135,6 +225,12 @@ export const api = {
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
 
   getCategories: () => request<{ categories: Category[] }>('/categories'),
+  getConfig: () =>
+    request<{
+      listingTypes: ListingTypeConfig[];
+      categories: Category[];
+      pickupAreas: PickupAreaConfig[];
+    }>('/config'),
 
   getListings: (params: Record<string, string>) => {
     const qs = new URLSearchParams();
@@ -164,7 +260,7 @@ export const api = {
   deleteListing: (id: string) =>
     request<{ ok: boolean }>(`/listings/${id}`, { method: 'DELETE' }),
 
-  uploadFile: (purpose: 'listing' | 'evidence', file: File) => {
+  uploadFile: (purpose: 'listing' | 'evidence' | 'avatar', file: File) => {
     const form = new FormData();
     form.append('purpose', purpose);
     form.append('file', file);
@@ -233,5 +329,74 @@ export const api = {
     request<{ id: string; status: string; message: string }>(`/manager/reports/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ status, resolutionNote }),
+    }),
+  managerGetStudents: (q: string, status: string) => {
+    const qs = new URLSearchParams();
+    if (q) qs.set('q', q);
+    if (status) qs.set('status', status);
+    return request<{ students: StudentAccount[] }>(`/manager/students?${qs.toString()}`);
+  },
+  managerLockStudent: (id: string, locked: boolean, reason?: string) =>
+    request<{ ok: boolean; message: string }>(`/manager/students/${id}/lock`, {
+      method: 'PATCH',
+      body: JSON.stringify({ locked, reason }),
+    }),
+
+  adminGetListingTypes: () => request<{ listingTypes: ListingTypeConfig[] }>('/admin/listing-types'),
+  adminUpdateListingType: (
+    code: 'sell' | 'giveaway' | 'wanted',
+    payload: { displayName: string; sortOrder: number; isActive: boolean }
+  ) =>
+    request<{ ok: boolean; message: string }>(`/admin/listing-types/${code}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  adminGetCategories: () => request<{ categories: Category[] }>('/admin/categories'),
+  adminCreateCategory: (payload: { name: string; sortOrder: number; isActive: boolean }) =>
+    request<{ id: string; message: string }>('/admin/categories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminUpdateCategory: (
+    id: string,
+    payload: { name: string; sortOrder: number; isActive: boolean }
+  ) =>
+    request<{ ok: boolean; message: string }>(`/admin/categories/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  adminDeleteCategory: (id: string) =>
+    request<{ ok: boolean; message: string }>(`/admin/categories/${id}`, { method: 'DELETE' }),
+  adminGetPickupAreas: () => request<{ pickupAreas: PickupAreaConfig[] }>('/admin/pickup-areas'),
+  adminCreatePickupArea: (payload: { name: string; sortOrder: number; isActive: boolean }) =>
+    request<{ id: string; message: string }>('/admin/pickup-areas', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminUpdatePickupArea: (
+    id: string,
+    payload: { name: string; sortOrder: number; isActive: boolean }
+  ) =>
+    request<{ ok: boolean; message: string }>(`/admin/pickup-areas/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  adminDeletePickupArea: (id: string) =>
+    request<{ ok: boolean; message: string }>(`/admin/pickup-areas/${id}`, { method: 'DELETE' }),
+  adminGetManagers: () => request<{ managers: ManagerAccount[] }>('/admin/managers'),
+  adminCreateManager: (payload: {
+    studentId: string;
+    fullName: string;
+    username?: string;
+    password: string;
+  }) =>
+    request<{ id: string; message: string }>('/admin/managers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminLockManager: (id: string, locked: boolean, reason?: string) =>
+    request<{ ok: boolean; message: string }>(`/admin/managers/${id}/lock`, {
+      method: 'PATCH',
+      body: JSON.stringify({ locked, reason }),
     }),
 };

@@ -26,8 +26,11 @@ fileRoutes.post('/upload', requireAuth, async (c) => {
   }
 
   const purposeRaw = formData.get('purpose');
-  if (purposeRaw !== 'listing' && purposeRaw !== 'evidence') {
-    return c.json({ error: 'Loại tệp tải lên không hợp lệ (chỉ hỗ trợ listing hoặc evidence).' }, 400);
+  if (purposeRaw !== 'listing' && purposeRaw !== 'evidence' && purposeRaw !== 'avatar') {
+    return c.json(
+      { error: 'Loại tệp tải lên không hợp lệ (chỉ hỗ trợ listing, evidence hoặc avatar).' },
+      400
+    );
   }
   const purpose: StoragePurpose = purposeRaw;
 
@@ -43,16 +46,16 @@ fileRoutes.post('/upload', requireAuth, async (c) => {
     return c.json({ error: 'Tệp trống, vui lòng chọn tệp hợp lệ.' }, 400);
   }
 
-  if (purpose === 'listing') {
+  if (purpose === 'listing' || purpose === 'avatar') {
     if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
       return c.json(
-        { error: 'Ảnh bài đăng chỉ hỗ trợ định dạng JPG, PNG hoặc WebP.' },
+        { error: 'Ảnh chỉ hỗ trợ định dạng JPG, PNG hoặc WebP.' },
         400
       );
     }
     if (sizeBytes > FILE_LIMITS.LISTING_MAX_BYTES) {
       return c.json(
-        { error: 'Ảnh bài đăng vượt quá giới hạn 2 MB mỗi ảnh. Vui lòng nén hoặc chọn ảnh nhỏ hơn.' },
+        { error: 'Ảnh vượt quá giới hạn 2 MB mỗi ảnh. Vui lòng nén hoặc chọn ảnh nhỏ hơn.' },
         413
       );
     }
@@ -155,7 +158,7 @@ fileRoutes.get('/:id', async (c) => {
     .bind(id)
     .first<{
       id: string;
-      purpose: 'listing' | 'evidence';
+      purpose: 'listing' | 'evidence' | 'avatar';
       listing_id: string | null;
       report_id: string | null;
       uploader_id: string;
@@ -176,7 +179,9 @@ fileRoutes.get('/:id', async (c) => {
 
   let cacheControl = 'private, no-store';
 
-  if (attachment.purpose === 'evidence') {
+  if (attachment.purpose === 'avatar') {
+    cacheControl = 'public, max-age=300';
+  } else if (attachment.purpose === 'evidence') {
     // Tệp minh chứng: CHỈ người gửi báo cáo / người tải lên và Manager được phép truy cập
     if (!user) {
       return c.json({ error: 'Vui lòng đăng nhập để xem tệp minh chứng.' }, 401);

@@ -90,14 +90,52 @@ async function hydrateListings(db: D1Database, rows: ListingRow[]) {
 
 listingRoutes.get('/categories', async (c) => {
   const result = await c.env.DB.prepare(
-    'SELECT id, slug, name, sort_order FROM categories ORDER BY sort_order ASC'
-  ).all<{ id: string; slug: string; name: string; sort_order: number }>();
+    'SELECT id, slug, name, sort_order, is_active FROM categories ORDER BY sort_order ASC, name ASC'
+  ).all<{ id: string; slug: string; name: string; sort_order: number; is_active: number }>();
 
   return c.json({
     categories: (result.results || []).map((cat) => ({
       id: cat.id,
       slug: cat.slug,
       name: cat.name,
+      sortOrder: cat.sort_order,
+      isActive: cat.is_active === 1,
+    })),
+  });
+});
+
+listingRoutes.get('/config', async (c) => {
+  const [typesRes, catsRes, areasRes] = await Promise.all([
+    c.env.DB.prepare(
+      'SELECT code, display_name, sort_order, is_active FROM listing_types ORDER BY sort_order ASC'
+    ).all<{ code: 'sell' | 'giveaway' | 'wanted'; display_name: string; sort_order: number; is_active: number }>(),
+    c.env.DB.prepare(
+      'SELECT id, slug, name, sort_order, is_active FROM categories ORDER BY sort_order ASC, name ASC'
+    ).all<{ id: string; slug: string; name: string; sort_order: number; is_active: number }>(),
+    c.env.DB.prepare(
+      'SELECT id, name, sort_order, is_active FROM pickup_areas ORDER BY sort_order ASC, name ASC'
+    ).all<{ id: string; name: string; sort_order: number; is_active: number }>(),
+  ]);
+
+  return c.json({
+    listingTypes: (typesRes.results || []).map((t) => ({
+      code: t.code,
+      displayName: t.display_name,
+      sortOrder: t.sort_order,
+      isActive: t.is_active === 1,
+    })),
+    categories: (catsRes.results || []).map((cat) => ({
+      id: cat.id,
+      slug: cat.slug,
+      name: cat.name,
+      sortOrder: cat.sort_order,
+      isActive: cat.is_active === 1,
+    })),
+    pickupAreas: (areasRes.results || []).map((a) => ({
+      id: a.id,
+      name: a.name,
+      sortOrder: a.sort_order,
+      isActive: a.is_active === 1,
     })),
   });
 });
@@ -273,11 +311,25 @@ listingRoutes.post('/listings', requireAuth, async (c) => {
   }
 
   const data = parsed.data;
-  const category = await c.env.DB.prepare('SELECT id FROM categories WHERE id = ?')
+  const typeRow = await c.env.DB.prepare('SELECT code, is_active FROM listing_types WHERE code = ?')
+    .bind(data.type)
+    .first<{ code: string; is_active: number }>();
+  if (!typeRow || typeRow.is_active !== 1) {
+    return c.json({ error: 'Loại bài đăng này hiện đang tạm tắt.' }, 400);
+  }
+
+  const category = await c.env.DB.prepare('SELECT id, is_active FROM categories WHERE id = ?')
     .bind(data.categoryId)
-    .first<{ id: string }>();
-  if (!category) {
-    return c.json({ error: 'Danh mục không hợp lệ.' }, 400);
+    .first<{ id: string; is_active: number }>();
+  if (!category || category.is_active !== 1) {
+    return c.json({ error: 'Danh mục không tồn tại hoặc hiện đang tạm tắt.' }, 400);
+  }
+
+  const areaRow = await c.env.DB.prepare('SELECT id, is_active FROM pickup_areas WHERE name = ?')
+    .bind(data.pickupArea)
+    .first<{ id: string; is_active: number }>();
+  if (!areaRow || areaRow.is_active !== 1) {
+    return c.json({ error: 'Khu vực giao nhận không tồn tại hoặc hiện đang tạm tắt.' }, 400);
   }
 
   const attError = await verifyListingAttachments(c.env.DB, data.attachmentIds, user.id, null);

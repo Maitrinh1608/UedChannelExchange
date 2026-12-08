@@ -12,8 +12,16 @@ export interface Env {
 export interface AuthUser {
   id: string;
   studentId: string;
+  username: string | null;
   fullName: string;
-  role: 'student' | 'manager';
+  className: string | null;
+  majorName: string | null;
+  phone: string | null;
+  hasZalo: boolean;
+  email: string | null;
+  avatarAttachmentId: string | null;
+  avatarUrl: string | null;
+  role: 'student' | 'manager' | 'admin';
   cardVerified: boolean;
   cardVerifiedAt: string | null;
 }

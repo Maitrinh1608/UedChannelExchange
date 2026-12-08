@@ -1,11 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Search, SlidersHorizontal } from 'lucide-react';
-import { api, type Category, type Listing } from '../lib/api';
-import { PICKUP_AREAS } from '../lib/constants';
+import { Link } from 'react-router-dom';
+import { PlusCircle, Search, SlidersHorizontal } from 'lucide-react';
+import { api, type Category, type Listing, type ListingTypeConfig, type PickupAreaConfig } from '../lib/api';
 import { ListingCard } from '../components/ListingCard';
 
 export function HomePage() {
+  const [listingTypes, setListingTypes] = useState<ListingTypeConfig[]>([
+    { code: 'sell', displayName: 'Bán thanh lý', sortOrder: 1, isActive: true },
+    { code: 'giveaway', displayName: 'Tặng 0đ', sortOrder: 2, isActive: true },
+    { code: 'wanted', displayName: 'Tìm đồ', sortOrder: 3, isActive: true },
+  ]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [pickupAreas, setPickupAreas] = useState<PickupAreaConfig[]>([]);
   const [listings, setListings] = useState<Listing[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -39,8 +45,12 @@ export function HomePage() {
 
   useEffect(() => {
     api
-      .getCategories()
-      .then((res) => setCategories(res.categories))
+      .getConfig()
+      .then((res) => {
+        setListingTypes(res.listingTypes);
+        setCategories(res.categories);
+        setPickupAreas(res.pickupAreas);
+      })
       .catch(() => undefined);
   }, []);
 
@@ -105,9 +115,13 @@ export function HomePage() {
               aria-label="Loại bài đăng"
             >
               <option value="">Tất cả loại bài</option>
-              <option value="sell">Bán thanh lý</option>
-              <option value="giveaway">Tặng 0đ</option>
-              <option value="wanted">Tìm đồ</option>
+              {listingTypes
+                .filter((lt) => lt.isActive)
+                .map((lt) => (
+                  <option key={lt.code} value={lt.code}>
+                    {lt.displayName}
+                  </option>
+                ))}
             </select>
 
             <select
@@ -117,11 +131,13 @@ export function HomePage() {
               aria-label="Danh mục"
             >
               <option value="">Tất cả danh mục</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
+              {categories
+                .filter((cat) => cat.isActive !== false)
+                .map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
             </select>
 
             <select
@@ -131,11 +147,13 @@ export function HomePage() {
               aria-label="Khu vực giao nhận"
             >
               <option value="">Tất cả khu vực</option>
-              {PICKUP_AREAS.map((a) => (
-                <option key={a} value={a}>
-                  {a}
-                </option>
-              ))}
+              {pickupAreas
+                .filter((a) => a.isActive)
+                .map((a) => (
+                  <option key={a.id} value={a.name}>
+                    {a.name}
+                  </option>
+                ))}
             </select>
 
             <input
@@ -170,10 +188,20 @@ export function HomePage() {
       ) : listings.length === 0 ? (
         <div className="empty-state">
           <SlidersHorizontal size={28} style={{ margin: '0 auto 0.5rem', opacity: 0.6 }} />
-          <p style={{ margin: 0, fontWeight: 600 }}>Chưa có bài đăng phù hợp với bộ lọc hiện tại.</p>
-          <p style={{ margin: '0.35rem 0 0', fontSize: '0.88rem' }}>
-            Hãy thử từ khóa khác hoặc xóa bớt điều kiện lọc.
+          <p style={{ margin: 0, fontWeight: 600 }}>
+            {q || type || categoryId || area || minPrice || maxPrice
+              ? 'Chưa có bài đăng phù hợp với bộ lọc hiện tại.'
+              : 'Hiện chưa có bài đăng nào được công khai.'}
           </p>
+          <p style={{ margin: '0.35rem 0 0.85rem', fontSize: '0.88rem' }}>
+            {q || type || categoryId || area || minPrice || maxPrice
+              ? 'Hãy thử từ khóa khác hoặc xóa bớt điều kiện lọc.'
+              : 'Hãy trở thành sinh viên UED đầu tiên chia sẻ món đồ thanh lý, tặng 0đ hoặc tìm đồ.'}
+          </p>
+          <Link to="/post" className="btn btn-primary btn-sm">
+            <PlusCircle size={15} />
+            Đăng tin ngay
+          </Link>
         </div>
       ) : (
         <div className="listing-grid">

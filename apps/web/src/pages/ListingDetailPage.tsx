@@ -19,6 +19,7 @@ export function ListingDetailPage() {
 
   const [listing, setListing] = useState<Listing | null>(null);
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -122,11 +123,19 @@ export function ListingDetailPage() {
       <div className="detail-grid">
         <div className="card">
           <div className="gallery-main">
-            {activeImage ? (
-              <img src={activeImage.url} alt={listing.title} />
+            {activeImage && !brokenImages[activeImage.id] ? (
+              <img
+                src={activeImage.url}
+                alt={listing.title}
+                onError={() =>
+                  setBrokenImages((prev) => ({ ...prev, [activeImage.id]: true }))
+                }
+              />
             ) : (
               <div style={{ color: '#637066', textAlign: 'center', padding: '1rem' }}>
-                Bài đăng không kèm ảnh minh họa
+                {activeImage
+                  ? 'Không thể tải ảnh lúc này (ảnh dự phòng)'
+                  : 'Bài đăng không kèm ảnh minh họa'}
               </div>
             )}
           </div>

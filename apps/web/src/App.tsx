@@ -10,6 +10,8 @@ import { MyListingsPage } from './pages/MyListingsPage';
 import { MessagesPage } from './pages/MessagesPage';
 import { MyReportsPage } from './pages/MyReportsPage';
 import { ManagerPage } from './pages/ManagerPage';
+import { AdminPage } from './pages/AdminPage';
+import { ProfilePage } from './pages/ProfilePage';
 
 export default function App() {
   return (
@@ -27,7 +29,9 @@ export default function App() {
             <Route path="/messages" element={<MessagesPage />} />
             <Route path="/messages/:conversationId" element={<MessagesPage />} />
             <Route path="/my-reports" element={<MyReportsPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
             <Route path="/manager" element={<ManagerPage />} />
+            <Route path="/admin" element={<AdminPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Layout>

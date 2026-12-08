@@ -10,6 +10,8 @@ apps/web/dist/
 # Secrets & local env
 .env
 .env.local
+apps/web/.env
+apps/web/.env.local
 .dev.vars
 *.local
 

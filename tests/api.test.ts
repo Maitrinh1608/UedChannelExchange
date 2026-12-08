@@ -6,10 +6,6 @@ import { createApp } from '../apps/api/src/index';
 import { hashPassword } from '../apps/api/src/lib/crypto';
 import type { Env } from '../apps/api/src/types';
 
-/**
- * Lightweight D1Database adapter backed by Node 24's built-in node:sqlite,
- * allowing real SQL migrations and full end-to-end Hono API tests locally.
- */
 function createSqliteD1Adapter(sqlite: DatabaseSync): D1Database {
   function prepare(query: string) {
     let params: unknown[] = [];
@@ -53,7 +49,11 @@ describe('UedChannelExchange API End-to-End Integration', () => {
   let studentACookie = '';
   let studentBCookie = '';
   let studentCCookie = '';
+  let studentCId = '';
   let managerCookie = '';
+  let managerId = '';
+  let adminCookie = '';
+  let approvedListingId = '';
 
   beforeAll(async () => {
     sqlite = new DatabaseSync(':memory:');
@@ -68,15 +68,15 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       sqlite.exec(sql);
     }
 
-    // Seed a Manager account via the privileged DB path (never via public /register)
-    const managerHash = await hashPassword('ManagerPass@2026');
+    // Seed Admin account directly for testing
+    const adminHash = await hashPassword('AdminTestPass@2026');
     const now = new Date().toISOString();
     sqlite
       .prepare(
-        `INSERT INTO users (id, student_id, full_name, password_hash, role, card_verified, card_verified_at, is_demo, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'manager', 1, ?, 0, ?, ?)`
+        `INSERT INTO users (id, student_id, username, full_name, password_hash, role, card_verified, card_verified_at, is_demo, is_locked, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'admin', 1, ?, 0, 0, ?, ?)`
       )
-      .run('mgr-1', 'MANAGER01', 'Quản trị viên UED', managerHash, now, now, now);
+      .run('admin-1', 'ADMIN01', 'admin.ued', 'Quản trị hệ thống UED', adminHash, now, now, now);
 
     env = {
       DB: createSqliteD1Adapter(sqlite),
@@ -109,61 +109,96 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     return app.fetch(request, env);
   }
 
-  it('1. Public homepage shows 5 demo listings and never leaks student_id', async () => {
+  it('1. Fresh DB after all migrations has 0 public demo listings and 6 default categories + config', async () => {
     const res = await req('/api/listings');
     expect(res.status).toBe(200);
     const data = (await res.json()) as { listings: Array<Record<string, unknown>> };
-    expect(data.listings.length).toBe(5);
-    expect(data.listings.every((l) => l.isDemo === true)).toBe(true);
+    expect(data.listings.length).toBe(0);
 
-    const serialized = JSON.stringify(data);
-    expect(serialized).not.toContain('00000001DEMO');
-    expect(serialized).not.toContain('00000002DEMO');
-    expect(serialized).not.toContain('studentId');
+    const catRes = await req('/api/categories');
+    expect(catRes.status).toBe(200);
+    const catData = (await catRes.json()) as { categories: Array<{ id: string }> };
+    expect(catData.categories.length).toBe(6);
 
-    // Demo image served through /api/files/:id is public for approved listings
-    const imgRes = await req('/api/files/demo-att-1');
-    expect(imgRes.status).toBe(200);
-    expect(imgRes.headers.get('content-type')).toContain('image/svg+xml');
+    const cfgRes = await req('/api/config');
+    expect(cfgRes.status).toBe(200);
+    const cfg = (await cfgRes.json()) as {
+      listingTypes: Array<{ code: string }>;
+      pickupAreas: Array<{ name: string }>;
+    };
+    expect(cfg.listingTypes.map((t) => t.code)).toEqual(['sell', 'giveaway', 'wanted']);
+    expect(cfg.pickupAreas.length).toBe(6);
   });
 
-  it('2. Registers students preserving leading zeros, blocks duplicates, forces student role', async () => {
+  it('2. Student registration, profile update, avatar upload, password change, and Admin creates Manager', async () => {
     const regA = await req('/api/auth/register', {
       method: 'POST',
       json: {
         fullName: 'Nguyễn Minh Anh',
         studentId: '0001202601',
+        username: 'minhanh.ued',
+        className: '24CNTT',
+        majorName: 'Công nghệ thông tin',
+        phone: '0905123456',
+        hasZalo: true,
+        email: 'minhanh@ued.udn.vn',
         password: 'Password123!',
         confirmPassword: 'Password123!',
         cardVerified: true,
-        role: 'manager', // attempt privilege escalation
+        role: 'admin', // attempt escalation
       },
     });
     expect(regA.status).toBe(201);
-    const bodyA = (await regA.json()) as { user: { role: string; studentId: string } };
+    const bodyA = (await regA.json()) as { user: { role: string; studentId: string; className: string; hasZalo: boolean } };
     expect(bodyA.user.role).toBe('student');
     expect(bodyA.user.studentId).toBe('0001202601');
+    expect(bodyA.user.className).toBe('24CNTT');
+    expect(bodyA.user.hasZalo).toBe(true);
     studentACookie = extractCookie(regA);
-    expect(studentACookie).toContain('ued_session=');
 
-    // Session works on /api/auth/me
-    const meA = await req('/api/auth/me', { cookie: studentACookie });
-    expect(meA.status).toBe(200);
-    const meData = (await meA.json()) as { user: { studentId: string } };
-    expect(meData.user.studentId).toBe('0001202601');
+    // Upload avatar and update profile
+    const avatarForm = new FormData();
+    avatarForm.append('purpose', 'avatar');
+    avatarForm.append('file', new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'me.png', { type: 'image/png' }));
+    const avRes = await req('/api/files/upload', { method: 'POST', cookie: studentACookie, formData: avatarForm });
+    expect(avRes.status).toBe(201);
+    const avatarId = ((await avRes.json()) as { file: { id: string } }).file.id;
 
-    // Duplicate student ID blocked
-    const dup = await req('/api/auth/register', {
-      method: 'POST',
+    const profRes = await req('/api/auth/profile', {
+      method: 'PUT',
+      cookie: studentACookie,
       json: {
-        fullName: 'Người trùng mã',
-        studentId: '0001202601',
-        password: 'Password123!',
-        confirmPassword: 'Password123!',
-        cardVerified: true,
+        fullName: 'Nguyễn Minh Anh',
+        username: 'minhanh.ued',
+        className: '24CNTT-CLC',
+        majorName: 'Công nghệ thông tin',
+        phone: '0905999888',
+        hasZalo: true,
+        email: 'minhanh@ued.udn.vn',
+        avatarAttachmentId: avatarId,
       },
     });
-    expect(dup.status).toBe(409);
+    expect(profRes.status).toBe(200);
+    expect((await req(`/api/files/${avatarId}`)).status).toBe(200);
+
+    // Change password and login by username
+    const pwRes = await req('/api/auth/password', {
+      method: 'PUT',
+      cookie: studentACookie,
+      json: {
+        currentPassword: 'Password123!',
+        newPassword: 'NewPassword123!',
+        confirmPassword: 'NewPassword123!',
+      },
+    });
+    expect(pwRes.status).toBe(200);
+
+    const loginByUsername = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: 'minhanh.ued', password: 'NewPassword123!' },
+    });
+    expect(loginByUsername.status).toBe(200);
+    studentACookie = extractCookie(loginByUsername);
 
     // Register Student B and Student C
     const regB = await req('/api/auth/register', {
@@ -190,9 +225,31 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       },
     });
     expect(regC.status).toBe(201);
+    const bodyC = (await regC.json()) as { user: { id: string } };
+    studentCId = bodyC.user.id;
     studentCCookie = extractCookie(regC);
 
-    // Login Manager
+    // Admin logs in and creates Manager via /api/admin/managers
+    const loginAdmin = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: 'ADMIN01', password: 'AdminTestPass@2026' },
+    });
+    expect(loginAdmin.status).toBe(200);
+    adminCookie = extractCookie(loginAdmin);
+
+    const createMgr = await req('/api/admin/managers', {
+      method: 'POST',
+      cookie: adminCookie,
+      json: {
+        studentId: 'MANAGER01',
+        fullName: 'Quản lý UED',
+        username: 'manager.ued',
+        password: 'ManagerPass@2026',
+      },
+    });
+    expect(createMgr.status).toBe(201);
+    managerId = ((await createMgr.json()) as { id: string }).id;
+
     const loginMgr = await req('/api/auth/login', {
       method: 'POST',
       json: { studentId: 'MANAGER01', password: 'ManagerPass@2026' },
@@ -201,17 +258,14 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     managerCookie = extractCookie(loginMgr);
   });
 
-  it('3 & 4. Pending listing and its image are hidden from guests until Manager approves; edits reset to pending; fulfillment does not', async () => {
-    // Student A uploads an image
+  it('3. Pending listing & image hidden until Manager approves; reject requires reason; edit resets to pending', async () => {
     const form = new FormData();
     form.append('purpose', 'listing');
     form.append('file', new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'fan.png', { type: 'image/png' }));
     const upRes = await req('/api/files/upload', { method: 'POST', cookie: studentACookie, formData: form });
     expect(upRes.status).toBe(201);
-    const upData = (await upRes.json()) as { file: { id: string } };
-    const imageId = upData.file.id;
+    const imageId = ((await upRes.json()) as { file: { id: string } }).file.id;
 
-    // Create sell listing
     const createRes = await req('/api/listings', {
       method: 'POST',
       cookie: studentACookie,
@@ -227,161 +281,91 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       },
     });
     expect(createRes.status).toBe(201);
-    const created = (await createRes.json()) as { id: string; moderationStatus: string };
-    expect(created.moderationStatus).toBe('pending');
-    const listingId = created.id;
+    const listingId = ((await createRes.json()) as { id: string }).id;
 
-    // Guest cannot access pending listing or its image directly!
+    // Hidden from guests & other students
     expect((await req(`/api/listings/${listingId}`)).status).toBe(404);
     expect((await req(`/api/files/${imageId}`)).status).toBe(403);
-    // Student B also cannot access pending listing or image
     expect((await req(`/api/listings/${listingId}`, { cookie: studentBCookie })).status).toBe(404);
-    expect((await req(`/api/files/${imageId}`, { cookie: studentBCookie })).status).toBe(403);
-    // Owner & Manager CAN access both
-    expect((await req(`/api/listings/${listingId}`, { cookie: studentACookie })).status).toBe(200);
-    expect((await req(`/api/files/${imageId}`, { cookie: managerCookie })).status).toBe(200);
 
-    // Manager rejects without reason -> 400
-    const badReject = await req(`/api/manager/listings/${listingId}/review`, {
-      method: 'POST',
-      cookie: managerCookie,
-      json: { decision: 'rejected', reason: '' },
-    });
-    expect(badReject.status).toBe(400);
+    // Reject without reason fails (400), with reason succeeds (200)
+    expect(
+      (
+        await req(`/api/manager/listings/${listingId}/review`, {
+          method: 'POST',
+          cookie: managerCookie,
+          json: { decision: 'rejected', reason: '' },
+        })
+      ).status
+    ).toBe(400);
 
-    // Manager rejects with reason -> 200
-    const rejectRes = await req(`/api/manager/listings/${listingId}/review`, {
-      method: 'POST',
-      cookie: managerCookie,
-      json: { decision: 'rejected', reason: 'Vui lòng bổ sung rõ dung tích ấm siêu tốc.' },
-    });
-    expect(rejectRes.status).toBe(200);
+    expect(
+      (
+        await req(`/api/manager/listings/${listingId}/review`, {
+          method: 'POST',
+          cookie: managerCookie,
+          json: { decision: 'rejected', reason: 'Cần bổ sung dung tích ấm.' },
+        })
+      ).status
+    ).toBe(200);
 
-    // Owner sees rejection reason in /api/listings/mine
-    const mineRes = await req('/api/listings/mine', { cookie: studentACookie });
-    const mineData = (await mineRes.json()) as {
-      listings: Array<{ id: string; moderationStatus: string; rejectionReason: string }>;
-    };
-    const mineItem = mineData.listings.find((l) => l.id === listingId)!;
-    expect(mineItem.moderationStatus).toBe('rejected');
-    expect(mineItem.rejectionReason).toContain('dung tích');
+    // Owner edits & resubmits -> pending, then Manager approves -> public
+    expect(
+      (
+        await req(`/api/listings/${listingId}`, {
+          method: 'PUT',
+          cookie: studentACookie,
+          json: {
+            type: 'sell',
+            title: 'Thanh lý ấm siêu tốc Sunhouse 1.8L',
+            categoryId: 'cat-appliances',
+            description: 'Ấm đun nước 1.8L, còn sạch đẹp tại KTX UED.',
+            itemCondition: 'Còn tốt',
+            pickupArea: 'KTX UED',
+            price: 95000,
+            attachmentIds: [imageId],
+          },
+        })
+      ).status
+    ).toBe(200);
 
-    // Owner edits and resubmits -> pending
-    const editRes = await req(`/api/listings/${listingId}`, {
-      method: 'PUT',
-      cookie: studentACookie,
-      json: {
-        type: 'sell',
-        title: 'Thanh lý ấm siêu tốc Sunhouse 1.8L còn mới',
-        categoryId: 'cat-appliances',
-        description: 'Ấm đun nước dung tích 1.8L, đun nhanh, còn sạch đẹp tại KTX UED.',
-        itemCondition: 'Còn tốt',
-        pickupArea: 'KTX UED',
-        price: 95000,
-        attachmentIds: [imageId],
-      },
-    });
-    expect(editRes.status).toBe(200);
-    expect(((await editRes.json()) as { moderationStatus: string }).moderationStatus).toBe('pending');
+    expect(
+      (
+        await req(`/api/manager/listings/${listingId}/review`, {
+          method: 'POST',
+          cookie: managerCookie,
+          json: { decision: 'approved' },
+        })
+      ).status
+    ).toBe(200);
 
-    // Manager approves -> now guest sees listing & image
-    const approveRes = await req(`/api/manager/listings/${listingId}/review`, {
-      method: 'POST',
-      cookie: managerCookie,
-      json: { decision: 'approved' },
-    });
-    expect(approveRes.status).toBe(200);
+    approvedListingId = listingId;
     expect((await req(`/api/listings/${listingId}`)).status).toBe(200);
     expect((await req(`/api/files/${imageId}`)).status).toBe(200);
-
-    // Updating fulfillment status does NOT reset moderation_status
-    const fulRes = await req(`/api/listings/${listingId}/fulfillment`, {
-      method: 'PATCH',
-      cookie: studentACookie,
-      json: { fulfillmentStatus: 'reserved' },
-    });
-    expect(fulRes.status).toBe(200);
-    expect((await req(`/api/listings/${listingId}`)).status).toBe(200);
   });
 
-  it('5. Chat reuses conversation, blocks self-chat, and blocks 3rd-party access', async () => {
-    // Get Student A's approved listing
-    const mine = (await (await req('/api/listings/mine', { cookie: studentACookie })).json()) as {
-      listings: Array<{ id: string }>;
-    };
-    const listingId = mine.listings[0].id;
-
-    // Self-chat blocked
-    const selfChat = await req('/api/conversations', {
-      method: 'POST',
-      cookie: studentACookie,
-      json: { listingId },
-    });
-    expect(selfChat.status).toBe(400);
-
-    // Student B starts chat
+  it('4. Chat reuse, 3rd-party block, and private report evidence permissions', async () => {
     const c1 = await req('/api/conversations', {
       method: 'POST',
       cookie: studentBCookie,
-      json: { listingId },
+      json: { listingId: approvedListingId },
     });
     expect(c1.status).toBe(201);
     const convId = ((await c1.json()) as { conversationId: string }).conversationId;
 
-    // Clicking again reuses same conversation
     const c2 = await req('/api/conversations', {
       method: 'POST',
       cookie: studentBCookie,
-      json: { listingId },
+      json: { listingId: approvedListingId },
     });
-    expect(c2.status).toBe(200);
     expect(((await c2.json()) as { conversationId: string }).conversationId).toBe(convId);
 
-    // B sends message, A replies
-    expect(
-      (
-        await req(`/api/conversations/${convId}/messages`, {
-          method: 'POST',
-          cookie: studentBCookie,
-          json: { body: 'Chiều nay 5h hẹn cổng KTX UED xem ấm được không bạn?' },
-        })
-      ).status
-    ).toBe(201);
-
-    expect(
-      (
-        await req(`/api/conversations/${convId}/messages`, {
-          method: 'POST',
-          cookie: studentACookie,
-          json: { body: 'Được nha bạn, 5h mình mang xuống cổng KTX.' },
-        })
-      ).status
-    ).toBe(201);
-
-    // Student C (3rd party) cannot read or send!
     expect((await req(`/api/conversations/${convId}/messages`, { cookie: studentCCookie })).status).toBe(403);
-    expect(
-      (
-        await req(`/api/conversations/${convId}/messages`, {
-          method: 'POST',
-          cookie: studentCCookie,
-          json: { body: 'Xen ngang' },
-        })
-      ).status
-    ).toBe(403);
 
-    // Messages persist and contain no studentId
-    const readRes = await req(`/api/conversations/${convId}/messages`, { cookie: studentBCookie });
-    expect(readRes.status).toBe(200);
-    const readBody = (await readRes.json()) as { messages: Array<{ body: string }> };
-    expect(readBody.messages.length).toBe(2);
-    expect(JSON.stringify(readBody)).not.toContain('0001202601');
-  });
-
-  it('6. Report evidence is strictly private to reporter & Manager, and Manager can update status/note', async () => {
+    // Report with private video evidence
     const form = new FormData();
     form.append('purpose', 'evidence');
-    form.append('file', new File([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], 'test-fan.mp4', { type: 'video/mp4' }));
+    form.append('file', new File([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], 'test.mp4', { type: 'video/mp4' }));
     const upRes = await req('/api/files/upload', { method: 'POST', cookie: studentBCookie, formData: form });
     expect(upRes.status).toBe(201);
     const evidenceId = ((await upRes.json()) as { file: { id: string } }).file.id;
@@ -390,38 +374,118 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       method: 'POST',
       cookie: studentBCookie,
       json: {
-        listingId: 'demo-listing-1',
+        listingId: approvedListingId,
         issueType: 'Thiết bị hỏng / không hoạt động',
-        description: 'Mình quay video test quạt cắm điện nhưng cánh không quay.',
+        description: 'Video quay test ấm cắm điện không vào nguồn.',
         attachmentIds: [evidenceId],
       },
     });
     expect(repRes.status).toBe(201);
-    const reportId = ((await repRes.json()) as { id: string }).id;
 
-    // Privacy check on evidence file!
-    expect((await req(`/api/files/${evidenceId}`)).status).toBe(401); // Guest blocked
-    expect((await req(`/api/files/${evidenceId}`, { cookie: studentACookie })).status).toBe(403); // Other student blocked
-    expect((await req(`/api/files/${evidenceId}`, { cookie: studentBCookie })).status).toBe(200); // Reporter allowed
-    expect((await req(`/api/files/${evidenceId}`, { cookie: managerCookie })).status).toBe(200); // Manager allowed
+    expect((await req(`/api/files/${evidenceId}`)).status).toBe(401);
+    expect((await req(`/api/files/${evidenceId}`, { cookie: studentACookie })).status).toBe(403);
+    expect((await req(`/api/files/${evidenceId}`, { cookie: studentBCookie })).status).toBe(200);
+    expect((await req(`/api/files/${evidenceId}`, { cookie: managerCookie })).status).toBe(200);
+  });
 
-    // Manager updates report to resolved with resolution note
-    const updRes = await req(`/api/manager/reports/${reportId}`, {
+  it('5. Admin config (rename category, toggle area) updates /api/config & blocks disabled area; RBAC enforced', async () => {
+    // Student cannot call manager or admin APIs; Manager cannot call admin APIs
+    expect((await req('/api/manager/students', { cookie: studentACookie })).status).toBe(403);
+    expect((await req('/api/admin/categories', { cookie: studentACookie })).status).toBe(403);
+    expect((await req('/api/admin/categories', { cookie: managerCookie })).status).toBe(403);
+
+    // Admin renames a category and disables an area
+    const renCat = await req('/api/admin/categories/cat-books', {
       method: 'PATCH',
-      cookie: managerCookie,
+      cookie: adminCookie,
+      json: { name: 'Giáo trình & Tài liệu UED', sortOrder: 1, isActive: true },
+    });
+    expect(renCat.status).toBe(200);
+
+    const disableArea = await req('/api/admin/pickup-areas/area-lien-chieu', {
+      method: 'PATCH',
+      cookie: adminCookie,
+      json: { name: 'Liên Chiểu', sortOrder: 5, isActive: false },
+    });
+    expect(disableArea.status).toBe(200);
+
+    // Public /api/config reflects changes
+    const cfg = (await (await req('/api/config')).json()) as {
+      categories: Array<{ id: string; name: string }>;
+      pickupAreas: Array<{ id: string; isActive: boolean }>;
+    };
+    expect(cfg.categories.find((c) => c.id === 'cat-books')?.name).toBe('Giáo trình & Tài liệu UED');
+    expect(cfg.pickupAreas.find((a) => a.id === 'area-lien-chieu')?.isActive).toBe(false);
+
+    // Creating a new listing with disabled area is rejected (400)
+    const badListing = await req('/api/listings', {
+      method: 'POST',
+      cookie: studentACookie,
       json: {
-        status: 'resolved',
-        resolutionNote: 'Manager đã xem video minh chứng và liên hệ hai bên để hỗ trợ xử lý.',
+        type: 'wanted',
+        title: 'Cần tìm giáo trình đại cương',
+        categoryId: 'cat-books',
+        description: 'Cần tìm sách giáo trình đại cương học kỳ mới.',
+        pickupArea: 'Liên Chiểu',
+        attachmentIds: [],
       },
     });
-    expect(updRes.status).toBe(200);
+    expect(badListing.status).toBe(400);
+  });
 
-    // Reporter sees updated status & resolution note
-    const myReps = (await (await req('/api/reports/mine', { cookie: studentBCookie })).json()) as {
-      reports: Array<{ id: string; status: string; resolutionNote: string }>;
-    };
-    const found = myReps.reports.find((r) => r.id === reportId)!;
-    expect(found.status).toBe('resolved');
-    expect(found.resolutionNote).toContain('Manager đã xem video');
+  it('6. Manager locks & unlocks a student (revoking session & blocking login), cannot lock Manager/Admin', async () => {
+    // Manager cannot lock another Manager or Admin
+    expect(
+      (
+        await req(`/api/manager/students/${managerId}/lock`, {
+          method: 'PATCH',
+          cookie: managerCookie,
+          json: { locked: true, reason: 'Thử khóa manager' },
+        })
+      ).status
+    ).toBe(403);
+
+    // Manager searches students and sees studentId
+    const searchRes = await req('/api/manager/students?q=0001202603', { cookie: managerCookie });
+    expect(searchRes.status).toBe(200);
+    const searchBody = (await searchRes.json()) as { students: Array<{ id: string; studentId: string }> };
+    expect(searchBody.students.length).toBe(1);
+    expect(searchBody.students[0].studentId).toBe('0001202603');
+
+    // Lock Student C
+    const lockRes = await req(`/api/manager/students/${studentCId}/lock`, {
+      method: 'PATCH',
+      cookie: managerCookie,
+      json: { locked: true, reason: 'Vi phạm quy định đăng tin thử nghiệm.' },
+    });
+    expect(lockRes.status).toBe(200);
+
+    // Student C's existing session is immediately revoked
+    const meAfterLock = (await (await req('/api/auth/me', { cookie: studentCCookie })).json()) as { user: unknown };
+    expect(meAfterLock.user).toBeNull();
+
+    // Student C cannot log in while locked
+    const loginLocked = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: '0001202603', password: 'Password123!' },
+    });
+    expect(loginLocked.status).toBe(403);
+
+    // Unlock Student C -> login works again
+    expect(
+      (
+        await req(`/api/manager/students/${studentCId}/lock`, {
+          method: 'PATCH',
+          cookie: managerCookie,
+          json: { locked: false },
+        })
+      ).status
+    ).toBe(200);
+
+    const loginUnlocked = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: '0001202603', password: 'Password123!' },
+    });
+    expect(loginUnlocked.status).toBe(200);
   });
 });

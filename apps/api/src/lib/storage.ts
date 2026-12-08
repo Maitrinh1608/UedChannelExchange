@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 
-export type StoragePurpose = 'listing' | 'evidence';
+export type StoragePurpose = 'listing' | 'evidence' | 'avatar';
 
 export class StorageError extends Error {
   status: number;

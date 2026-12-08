@@ -7,6 +7,7 @@ import { fileRoutes } from './routes/files';
 import { conversationRoutes } from './routes/conversations';
 import { reportRoutes } from './routes/reports';
 import { managerRoutes } from './routes/manager';
+import { adminRoutes } from './routes/admin';
 import { isSupabaseConfigured } from './lib/storage';
 
 export function createApp() {
@@ -32,6 +33,7 @@ export function createApp() {
   app.route('/api/conversations', conversationRoutes);
   app.route('/api/reports', reportRoutes);
   app.route('/api/manager', managerRoutes);
+  app.route('/api/admin', adminRoutes);
 
   app.notFound((c) => {
     if (c.req.path.startsWith('/api/')) {

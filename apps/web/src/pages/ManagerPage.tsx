@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Check, ShieldCheck, X } from 'lucide-react';
-import { api, type Listing, type ReportItem } from '../lib/api';
+import { Check, Lock, Search, ShieldCheck, Unlock, X } from 'lucide-react';
+import { api, type Listing, type ReportItem, type StudentAccount } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import {
   formatDateTime,
@@ -15,12 +15,16 @@ export function ManagerPage() {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
-  const [tab, setTab] = useState<'listings' | 'reports'>('listings');
+  const [tab, setTab] = useState<'listings' | 'reports' | 'students'>('listings');
   const [listingFilter, setListingFilter] = useState('pending');
   const [reportFilter, setReportFilter] = useState('all');
+  const [studentQuery, setStudentQuery] = useState('');
+  const [studentFilter, setStudentFilter] = useState('all');
 
   const [listings, setListings] = useState<Listing[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
+  const [students, setStudents] = useState<StudentAccount[]>([]);
+  const [lockReasons, setLockReasons] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -31,7 +35,7 @@ export function ManagerPage() {
   >({});
 
   useEffect(() => {
-    if (!authLoading && (!user || user.role !== 'manager')) {
+    if (!authLoading && (!user || (user.role !== 'manager' && user.role !== 'admin'))) {
       navigate('/', { replace: true });
     }
   }, [authLoading, user, navigate]);
@@ -43,7 +47,7 @@ export function ManagerPage() {
       if (tab === 'listings') {
         const res = await api.managerGetListings(listingFilter);
         setListings(res.listings);
-      } else {
+      } else if (tab === 'reports') {
         const res = await api.managerGetReports(reportFilter);
         setReports(res.reports);
         const initial: Record<
@@ -54,16 +58,19 @@ export function ManagerPage() {
           initial[r.id] = { status: r.status, note: r.resolutionNote || '' };
         }
         setReportEdits(initial);
+      } else {
+        const res = await api.managerGetStudents(studentQuery, studentFilter);
+        setStudents(res.students);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không tải được dữ liệu quản lý.');
     } finally {
       setLoading(false);
     }
-  }, [tab, listingFilter, reportFilter]);
+  }, [tab, listingFilter, reportFilter, studentQuery, studentFilter]);
 
   useEffect(() => {
-    if (user?.role === 'manager') {
+    if (user?.role === 'manager' || user?.role === 'admin') {
       void loadData();
     }
   }, [user, loadData]);
@@ -99,7 +106,25 @@ export function ManagerPage() {
     }
   }
 
-  if (authLoading || !user || user.role !== 'manager') {
+  async function handleToggleStudentLock(student: StudentAccount) {
+    setError(null);
+    setNotice(null);
+    const nextLocked = !student.isLocked;
+    const reason = (lockReasons[student.id] || '').trim();
+    if (nextLocked && reason.length < 5) {
+      setError('Khi khóa tài khoản sinh viên, vui lòng nhập lý do rõ ràng (ít nhất 5 ký tự).');
+      return;
+    }
+    try {
+      const res = await api.managerLockStudent(student.id, nextLocked, reason || undefined);
+      setNotice(res.message);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Cập nhật trạng thái tài khoản thất bại.');
+    }
+  }
+
+  if (authLoading || !user || (user.role !== 'manager' && user.role !== 'admin')) {
     return <div className="empty-state">Đang kiểm tra quyền Manager...</div>;
   }
 
@@ -130,12 +155,122 @@ export function ManagerPage() {
         >
           Xử lý báo cáo
         </button>
+        <button
+          type="button"
+          className={`tab-btn${tab === 'students' ? ' active' : ''}`}
+          onClick={() => setTab('students')}
+        >
+          Sinh viên
+        </button>
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
       {notice && <div className="alert alert-success">{notice}</div>}
 
-      {tab === 'listings' ? (
+      {tab === 'students' ? (
+        <div>
+          <div className="search-panel">
+            <div className="row">
+              <input
+                type="search"
+                className="input"
+                placeholder="Tìm theo họ tên hoặc mã sinh viên..."
+                value={studentQuery}
+                onChange={(e) => setStudentQuery(e.target.value)}
+                style={{ flex: 1, minWidth: 200 }}
+              />
+              <select
+                className="select"
+                value={studentFilter}
+                onChange={(e) => setStudentFilter(e.target.value)}
+                style={{ width: 190 }}
+              >
+                <option value="all">Tất cả trạng thái</option>
+                <option value="active">Đang hoạt động</option>
+                <option value="locked">Đang bị khóa</option>
+              </select>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void loadData()}>
+                <Search size={15} />
+                Tìm
+              </button>
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="empty-state">Đang tải danh sách sinh viên...</div>
+          ) : students.length === 0 ? (
+            <div className="empty-state">Không tìm thấy tài khoản sinh viên phù hợp.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              {students.map((st) => (
+                <div key={st.id} className="card">
+                  <div className="row-between" style={{ marginBottom: '0.45rem' }}>
+                    <div>
+                      <strong>{st.fullName}</strong>{' '}
+                      <span className="form-hint">• MSV: {st.studentId}</span>
+                      {st.username && <span className="form-hint"> • @{st.username}</span>}
+                    </div>
+                    <span className={`badge ${st.isLocked ? 'badge-rejected' : 'badge-approved'}`}>
+                      {st.isLocked ? 'Đang bị khóa' : 'Đang hoạt động'}
+                    </span>
+                  </div>
+
+                  <div className="form-hint" style={{ marginBottom: '0.5rem' }}>
+                    {st.className ? `Lớp: ${st.className} • ` : ''}
+                    {st.majorName ? `Ngành: ${st.majorName} • ` : ''}
+                    {st.phone ? `SĐT: ${st.phone}${st.hasZalo ? ' (Zalo)' : ''} • ` : ''}
+                    {st.email ? `Email: ${st.email} • ` : ''}
+                    Số bài đăng: {st.listingCount} • Đăng ký: {formatDateTime(st.createdAt)}
+                  </div>
+
+                  {st.isLocked && (
+                    <div className="alert alert-error" style={{ marginBottom: '0.6rem' }}>
+                      <strong>Lý do khóa:</strong> {st.lockReason || 'Không ghi rõ'}
+                      {st.lockedByName ? ` • Người thực hiện: ${st.lockedByName}` : ''}
+                      {st.lockedAt ? ` • Lúc: ${formatDateTime(st.lockedAt)}` : ''}
+                    </div>
+                  )}
+
+                  <div className="card-cream">
+                    {!st.isLocked && (
+                      <div className="form-group" style={{ marginBottom: '0.55rem' }}>
+                        <label className="form-label" htmlFor={`lock-reason-${st.id}`}>
+                          Lý do khóa tài khoản (bắt buộc khi khóa)
+                        </label>
+                        <input
+                          id={`lock-reason-${st.id}`}
+                          type="text"
+                          className="input"
+                          placeholder="Ví dụ: Đăng nội dung vi phạm quy định nhiều lần..."
+                          value={lockReasons[st.id] || ''}
+                          onChange={(e) =>
+                            setLockReasons((prev) => ({ ...prev, [st.id]: e.target.value }))
+                          }
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${st.isLocked ? 'btn-primary' : 'btn-danger'}`}
+                      onClick={() => handleToggleStudentLock(st)}
+                    >
+                      {st.isLocked ? (
+                        <>
+                          <Unlock size={14} /> Mở khóa tài khoản
+                        </>
+                      ) : (
+                        <>
+                          <Lock size={14} /> Khóa tài khoản & Thu hồi phiên
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : tab === 'listings' ? (
         <div>
           <div className="row" style={{ marginBottom: '0.85rem' }}>
             {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (

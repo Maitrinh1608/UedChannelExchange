@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Trash2, Upload } from 'lucide-react';
-import { api, type AttachmentItem, type Category } from '../lib/api';
-import { FILE_LIMITS, ITEM_CONDITIONS, PICKUP_AREAS } from '../lib/constants';
+import { api, type AttachmentItem, type Category, type ListingTypeConfig, type PickupAreaConfig } from '../lib/api';
+import { FILE_LIMITS, ITEM_CONDITIONS } from '../lib/constants';
 import { useAuth } from '../context/AuthContext';
 
 export function PostListingPage() {
@@ -11,13 +11,19 @@ export function PostListingPage() {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
+  const [listingTypes, setListingTypes] = useState<ListingTypeConfig[]>([
+    { code: 'sell', displayName: 'Bán thanh lý', sortOrder: 1, isActive: true },
+    { code: 'giveaway', displayName: 'Tặng 0đ', sortOrder: 2, isActive: true },
+    { code: 'wanted', displayName: 'Tìm đồ', sortOrder: 3, isActive: true },
+  ]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [pickupAreas, setPickupAreas] = useState<PickupAreaConfig[]>([]);
   const [type, setType] = useState<'sell' | 'giveaway' | 'wanted'>('sell');
   const [title, setTitle] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [description, setDescription] = useState('');
   const [itemCondition, setItemCondition] = useState<string>(ITEM_CONDITIONS[1]);
-  const [pickupArea, setPickupArea] = useState<string>(PICKUP_AREAS[0]);
+  const [pickupArea, setPickupArea] = useState<string>('');
   const [price, setPrice] = useState('');
   const [budget, setBudget] = useState('');
   const [images, setImages] = useState<AttachmentItem[]>([]);
@@ -37,11 +43,18 @@ export function PostListingPage() {
 
   useEffect(() => {
     api
-      .getCategories()
+      .getConfig()
       .then((res) => {
+        setListingTypes(res.listingTypes);
         setCategories(res.categories);
-        if (!isEdit && res.categories[0]) {
-          setCategoryId((prev) => prev || res.categories[0].id);
+        setPickupAreas(res.pickupAreas);
+        if (!isEdit) {
+          const firstType = res.listingTypes.find((lt) => lt.isActive);
+          if (firstType) setType(firstType.code);
+          const firstCat = res.categories.find((c) => c.isActive !== false);
+          if (firstCat) setCategoryId((prev) => prev || firstCat.id);
+          const firstArea = res.pickupAreas.find((a) => a.isActive);
+          if (firstArea) setPickupArea((prev) => prev || firstArea.name);
         }
       })
       .catch(() => undefined);
@@ -167,27 +180,18 @@ export function PostListingPage() {
           <div className="form-group">
             <label className="form-label">Loại bài đăng</label>
             <div className="tabs" style={{ marginBottom: 0 }}>
-              <button
-                type="button"
-                className={`tab-btn${type === 'sell' ? ' active' : ''}`}
-                onClick={() => setType('sell')}
-              >
-                Bán thanh lý
-              </button>
-              <button
-                type="button"
-                className={`tab-btn${type === 'giveaway' ? ' active' : ''}`}
-                onClick={() => setType('giveaway')}
-              >
-                Tặng 0đ
-              </button>
-              <button
-                type="button"
-                className={`tab-btn${type === 'wanted' ? ' active' : ''}`}
-                onClick={() => setType('wanted')}
-              >
-                Tìm đồ
-              </button>
+              {listingTypes
+                .filter((lt) => lt.isActive || (isEdit && lt.code === type))
+                .map((lt) => (
+                  <button
+                    key={lt.code}
+                    type="button"
+                    className={`tab-btn${type === lt.code ? ' active' : ''}`}
+                    onClick={() => setType(lt.code)}
+                  >
+                    {lt.displayName}
+                  </button>
+                ))}
             </div>
           </div>
 
@@ -221,11 +225,14 @@ export function PostListingPage() {
               onChange={(e) => setCategoryId(e.target.value)}
               required
             >
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
+              {categories
+                .filter((cat) => cat.isActive !== false || (isEdit && cat.id === categoryId))
+                .map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                    {cat.isActive === false ? ' (đã tắt)' : ''}
+                  </option>
+                ))}
             </select>
           </div>
 
@@ -301,12 +308,16 @@ export function PostListingPage() {
               className="select"
               value={pickupArea}
               onChange={(e) => setPickupArea(e.target.value)}
+              required
             >
-              {PICKUP_AREAS.map((a) => (
-                <option key={a} value={a}>
-                  {a}
-                </option>
-              ))}
+              {pickupAreas
+                .filter((a) => a.isActive || (isEdit && a.name === pickupArea))
+                .map((a) => (
+                  <option key={a.id} value={a.name}>
+                    {a.name}
+                    {!a.isActive ? ' (đã tắt)' : ''}
+                  </option>
+                ))}
             </select>
             <span className="form-hint">
               Chỉ hiển thị khu vực chung. Hai bên tự hẹn điểm giao nhận cụ thể trong chat.

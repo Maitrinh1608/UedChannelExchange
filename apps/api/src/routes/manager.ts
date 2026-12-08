@@ -267,3 +267,123 @@ managerRoutes.patch('/reports/:id', async (c) => {
     message: 'Đã cập nhật trạng thái xử lý báo cáo.',
   });
 });
+
+// ─── QUẢN LÝ SINH VIÊN (CHỈ TÁC ĐỘNG TÀI KHOẢN role = 'student') ───
+
+managerRoutes.get('/students', async (c) => {
+  const q = c.req.query('q')?.trim() || '';
+  const status = c.req.query('status') || 'all';
+
+  const where: string[] = ["u.role = 'student'"];
+  const binds: unknown[] = [];
+
+  if (q) {
+    where.push('(u.full_name LIKE ? OR u.student_id LIKE ? OR COALESCE(u.username, \'\') LIKE ?)');
+    const like = `%${q}%`;
+    binds.push(like, like, like);
+  }
+  if (status === 'active') {
+    where.push('u.is_locked = 0');
+  } else if (status === 'locked') {
+    where.push('u.is_locked = 1');
+  }
+
+  const res = await c.env.DB.prepare(
+    `SELECT u.id, u.student_id, u.username, u.full_name, u.class_name, u.major_name,
+            u.phone, u.has_zalo, u.email, u.card_verified, u.card_verified_at,
+            u.is_locked, u.lock_reason, u.locked_at, u.created_at,
+            lb.full_name AS locked_by_name,
+            (SELECT COUNT(*) FROM listings l WHERE l.author_id = u.id) AS listing_count
+     FROM users u
+     LEFT JOIN users lb ON lb.id = u.locked_by
+     WHERE ${where.join(' AND ')}
+     ORDER BY u.created_at DESC
+     LIMIT 100`
+  )
+    .bind(...binds)
+    .all<{
+      id: string;
+      student_id: string;
+      username: string | null;
+      full_name: string;
+      class_name: string | null;
+      major_name: string | null;
+      phone: string | null;
+      has_zalo: number;
+      email: string | null;
+      card_verified: number;
+      card_verified_at: string | null;
+      is_locked: number;
+      lock_reason: string | null;
+      locked_at: string | null;
+      created_at: string;
+      locked_by_name: string | null;
+      listing_count: number;
+    }>();
+
+  return c.json({
+    students: (res.results || []).map((r) => ({
+      id: r.id,
+      studentId: r.student_id,
+      username: r.username,
+      fullName: r.full_name,
+      className: r.class_name,
+      majorName: r.major_name,
+      phone: r.phone,
+      hasZalo: r.has_zalo === 1,
+      email: r.email,
+      cardVerified: r.card_verified === 1,
+      cardVerifiedAt: r.card_verified_at,
+      isLocked: r.is_locked === 1,
+      lockReason: r.lock_reason,
+      lockedAt: r.locked_at,
+      lockedByName: r.locked_by_name,
+      listingCount: r.listing_count,
+      createdAt: r.created_at,
+    })),
+  });
+});
+
+managerRoutes.patch('/students/:id/lock', async (c) => {
+  const actor = c.get('user')!;
+  const targetId = c.req.param('id');
+
+  const target = await c.env.DB.prepare('SELECT id, role FROM users WHERE id = ?')
+    .bind(targetId)
+    .first<{ id: string; role: string }>();
+
+  if (!target) {
+    return c.json({ error: 'Không tìm thấy tài khoản sinh viên.' }, 404);
+  }
+  if (target.role !== 'student') {
+    return c.json({ error: 'Manager không được phép tác động lên tài khoản Manager hoặc Admin.' }, 403);
+  }
+
+  const body = (await c.req.json().catch(() => null)) as { locked?: boolean; reason?: string } | null;
+  if (!body || typeof body.locked !== 'boolean') {
+    return c.json({ error: 'Dữ liệu khóa/mở khóa không hợp lệ.' }, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  if (body.locked) {
+    const reason = (body.reason || '').trim();
+    if (reason.length < 5) {
+      return c.json({ error: 'Khi khóa tài khoản sinh viên, vui lòng nhập lý do rõ ràng (ít nhất 5 ký tự).' }, 400);
+    }
+    await c.env.DB.prepare(
+      `UPDATE users SET is_locked = 1, lock_reason = ?, locked_by = ?, locked_at = ?, updated_at = ? WHERE id = ?`
+    )
+      .bind(reason, actor.id, nowIso, nowIso, targetId)
+      .run();
+    // Thu hồi toàn bộ phiên hiện có của sinh viên
+    await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
+    return c.json({ ok: true, message: 'Đã khóa tài khoản sinh viên và thu hồi phiên đăng nhập.' });
+  }
+
+  await c.env.DB.prepare(
+    `UPDATE users SET is_locked = 0, lock_reason = NULL, locked_by = NULL, locked_at = NULL, updated_at = ? WHERE id = ?`
+  )
+    .bind(nowIso, targetId)
+    .run();
+  return c.json({ ok: true, message: 'Đã mở khóa tài khoản sinh viên.' });
+});
