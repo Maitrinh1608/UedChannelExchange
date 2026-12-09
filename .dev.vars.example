@@ -17,16 +17,22 @@ LOCAL_STORAGE_FALLBACK=true
 UPSTASH_REDIS_REST_URL=https://your-upstash-endpoint.upstash.io
 UPSTASH_REDIS_REST_TOKEN=your-upstash-rest-token
 
-# Dịch vụ gửi email (Gmail API OAuth2 scope gmail.send hoặc Resend Free)
+# Dịch vụ gửi email local (Gmail API OAuth2 scope gmail.send hoặc Resend Free)
+# Mặc định giữ EMAIL_VERIFICATION_ENABLED=false khi chạy local để tránh vô tình gửi email thật.
+# Chỉ đổi sang true trên máy khi bạn đã điền đủ thông tin Upstash Redis và 4 biến Gmail bên dưới.
 EMAIL_VERIFICATION_ENABLED=false
 EMAIL_PROVIDER=gmail
-EMAIL_FROM=your-gmail@gmail.com
-GMAIL_CLIENT_ID=your-google-oauth-client-id.apps.googleusercontent.com
-GMAIL_CLIENT_SECRET=your-google-oauth-client-secret
-GMAIL_REFRESH_TOKEN=your-google-oauth-refresh-token
-RESEND_API_KEY=re_your_resend_api_key
 EMAIL_DOMAIN=ued.udn.vn
 EMAIL_DAILY_QUOTA=90
+
+# Điền Gmail cá nhân và OAuth Client (scope gmail.send) của bạn nếu test gửi email từ local:
+EMAIL_FROM=
+GMAIL_CLIENT_ID=
+GMAIL_CLIENT_SECRET=
+GMAIL_REFRESH_TOKEN=
+
+# (Tuỳ chọn thay thế nếu dùng Resend thay cho Gmail API)
+RESEND_API_KEY=re_your_resend_api_key
 
 # Khóa bí mật phía server (tách riêng khóa OTP, reset code và mã hóa job)
 RESET_CODE_SECRET=replace-with-random-reset-code-secret
