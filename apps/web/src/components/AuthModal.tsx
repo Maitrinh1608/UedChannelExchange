@@ -525,6 +525,10 @@ export function AuthModal() {
       setResetToken('');
       setResetNewPw('');
       setResetConfirmPw('');
+      setLoginPassword('');
+      if (resetTokenMode === 'student' && forgotStudentId.trim()) {
+        setLoginIdentifier(forgotStudentId.trim());
+      }
       setLoginSuccess(res.message);
       setLoginError(null);
       setAuthModalTab('login');
@@ -597,7 +601,7 @@ export function AuthModal() {
         )}
 
         {view === 'login' ? (
-          <form id="ued-login-form" onSubmit={handleLoginSubmit} autoComplete="on">
+          <form key="login" id="ued-login-form" onSubmit={handleLoginSubmit} autoComplete="on">
             {loginError && (
               <div className="alert alert-error" role="alert">
                 {loginError}
@@ -661,6 +665,7 @@ export function AuthModal() {
                 onClick={() => {
                   setResetError(null);
                   setResetFieldErrors({});
+                  setLoginPassword('');
                   setForgotMode('student');
                   const cleanLogin = loginIdentifier.trim();
                   if (STUDENT_ID_RE.test(cleanLogin)) {
@@ -685,7 +690,7 @@ export function AuthModal() {
             </button>
           </form>
         ) : view === 'register' ? (
-          <form id="ued-register-form" autoComplete="off" onSubmit={handleEmailRegisterSubmit}>
+          <form key="register" id="ued-register-form" autoComplete="off" onSubmit={handleEmailRegisterSubmit}>
             {regError && (
               <div className="alert alert-error" role="alert">
                 {regError}
@@ -992,7 +997,7 @@ export function AuthModal() {
             </div>
           </form>
         ) : view === 'forgot-verify' ? (
-          <form onSubmit={handleVerifyForgotOtp}>
+          <form key="forgot-verify" id="ued-forgot-verify-form" autoComplete="off" onSubmit={handleVerifyForgotOtp}>
             {resetError && (
               <div className="alert alert-error" role="alert">
                 {resetError}
@@ -1107,24 +1112,23 @@ export function AuthModal() {
                       setForgotMode('manager');
                     }}
                   >
-                    Tài khoản Manager / Hỗ trợ đặc biệt? Dùng mã 6 số từ Quản trị
+                    Khôi phục tài khoản Manager
                   </button>
                 </div>
               </>
             ) : (
               <>
                 <div className="alert alert-info">
-                  <strong>Khôi phục tài khoản Manager:</strong>
+                  <strong>Khôi phục tài khoản Manager</strong>
                   <div style={{ marginTop: 4 }}>
-                    Vui lòng liên hệ{' '}
+                    Nhận mã 6 số từ Quản trị viên
                     {supportContact ? (
                       <>
-                        Quản trị viên qua Zalo / SĐT: <strong>{supportContact}</strong>
+                        {' '}
+                        (Zalo / SĐT: <strong>{supportContact}</strong>)
                       </>
-                    ) : (
-                      'Quản trị viên hệ thống để được cấp mã đặt lại 6 chữ số (hiệu lực 10 phút)'
-                    )}
-                    .
+                    ) : null}{' '}
+                    để đặt lại mật khẩu (hiệu lực 10 phút).
                   </div>
                 </div>
 
@@ -1135,11 +1139,13 @@ export function AuthModal() {
                   <input
                     ref={resetIdInputRef}
                     id="modal-reset-id"
+                    name="mgr_reset_identifier"
                     type="text"
                     className="input"
-                    placeholder="Nhập mã tài khoản Manager"
+                    placeholder="Ví dụ: mgr-..."
                     value={resetIdentifier}
                     onChange={(e) => setResetIdentifier(e.target.value)}
+                    autoComplete="off"
                     required
                   />
                 </div>
@@ -1150,13 +1156,15 @@ export function AuthModal() {
                   </label>
                   <input
                     id="modal-reset-code"
+                    name="mgr_reset_code"
                     type="text"
                     inputMode="numeric"
                     maxLength={6}
                     className="input"
-                    placeholder="Nhập đủ 6 chữ số (kể cả số 0 ở đầu)"
+                    placeholder="Nhập mã 6 chữ số"
                     value={resetCode}
                     onChange={(e) => setResetCode(e.target.value)}
+                    autoComplete="one-time-code"
                     required
                   />
                 </div>
@@ -1171,7 +1179,7 @@ export function AuthModal() {
                       setForgotMode('student');
                     }}
                   >
-                    <ArrowLeft size={14} /> Quay lại khôi phục Sinh viên qua email trường
+                    <ArrowLeft size={14} /> Quay lại khôi phục Sinh viên
                   </button>
                 </div>
               </>
@@ -1191,7 +1199,7 @@ export function AuthModal() {
             </div>
           </form>
         ) : (
-          <form onSubmit={handleConfirmResetPassword}>
+          <form key="forgot-confirm" id="ued-forgot-confirm-form" autoComplete="off" onSubmit={handleConfirmResetPassword}>
             <div className="alert alert-success">
               Mã hợp lệ! Vui lòng đặt mật khẩu mới cho tài khoản của bạn.
             </div>
@@ -1210,6 +1218,7 @@ export function AuthModal() {
                 <input
                   ref={resetNewPwInputRef}
                   id="modal-reset-pw"
+                  name="forgot_new_password"
                   type={showResetNewPw ? 'text' : 'password'}
                   className="input"
                   value={resetNewPw}
@@ -1243,6 +1252,7 @@ export function AuthModal() {
               <div className="password-field">
                 <input
                   id="modal-reset-confirm"
+                  name="forgot_confirm_password"
                   type={showResetConfirmPw ? 'text' : 'password'}
                   className="input"
                   value={resetConfirmPw}
