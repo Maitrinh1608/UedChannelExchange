@@ -1,16 +1,16 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
-import { Layout } from './components/Layout';
+import { PublicLayout } from './layout/PublicLayout';
 import { AuthModal } from './components/AuthModal';
-import { HomePage } from './pages/HomePage';
-import { ListingDetailPage } from './pages/ListingDetailPage';
-import { PostListingPage } from './pages/PostListingPage';
-import { MyListingsPage } from './pages/MyListingsPage';
-import { MessagesPage } from './pages/MessagesPage';
-import { MyReportsPage } from './pages/MyReportsPage';
-import { ManagerPage } from './pages/ManagerPage';
-import { AdminPage } from './pages/AdminPage';
-import { ProfilePage } from './pages/ProfilePage';
+import { HomePage } from './pages/public/HomePage';
+import { ListingDetailPage } from './pages/public/ListingDetailPage';
+import { PostListingPage } from './pages/student/PostListingPage';
+import { MyListingsPage } from './pages/student/MyListingsPage';
+import { MessagesPage } from './pages/student/MessagesPage';
+import { MyReportsPage } from './pages/student/MyReportsPage';
+import { ManagerPage } from './pages/manager/ManagerPage';
+import { AdminPage } from './pages/admin/AdminPage';
+import { ProfilePage } from './pages/student/ProfilePage';
 
 export default function App() {
   return (
@@ -40,7 +40,7 @@ export default function App() {
           <Route
             path="*"
             element={
-              <Layout>
+              <PublicLayout>
                 <Routes>
                   <Route path="/" element={<HomePage />} />
                   <Route path="/login" element={<HomePage initialAuthTab="login" />} />
@@ -55,7 +55,7 @@ export default function App() {
                   <Route path="/profile" element={<ProfilePage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
-              </Layout>
+              </PublicLayout>
             }
           />
         </Routes>

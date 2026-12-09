@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Camera, Eye, EyeOff, KeyRound, Save } from 'lucide-react';
-import { api } from '../lib/api';
-import { useAuth } from '../context/AuthContext';
-import { FILE_LIMITS } from '../lib/constants';
+import { api } from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
+import { FILE_LIMITS } from '../../lib/constants';
 
 export function ProfilePage() {
   const { user, loading: authLoading, setUser } = useAuth();

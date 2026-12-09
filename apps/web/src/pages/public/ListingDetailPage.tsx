@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Edit3, Flag, MapPin, MessageSquare, Tag, User as UserIcon } from 'lucide-react';
-import { api, type Listing } from '../lib/api';
-import { useAuth } from '../context/AuthContext';
+import { api, type Listing } from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
 import {
   formatDateTime,
   formatVnd,
@@ -10,8 +10,8 @@ import {
   getListingTypeLabel,
   getModerationLabel,
   inferPricingRule,
-} from '../lib/format';
-import { ReportModal } from '../components/ReportModal';
+} from '../../lib/format';
+import { ReportModal } from '../../components/ReportModal';
 
 export function ListingDetailPage() {
   const { id } = useParams<{ id: string }>();

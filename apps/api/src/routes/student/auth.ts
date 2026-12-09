@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { AppContextEnv } from '../types';
-import { generateId, generateSessionToken, hashPassword, sha256Hex, verifyPassword } from '../lib/crypto';
-import { hashResetCode } from '../lib/reset-code';
+import type { AppContextEnv } from '../../types';
+import { generateId, generateSessionToken, hashPassword, sha256Hex, verifyPassword } from '../../lib/crypto';
+import { hashResetCode } from '../../lib/reset-code';
 import {
   checkLoginRateLimit,
   clearFailedLogins,
@@ -10,13 +10,13 @@ import {
   destroySession,
   recordFailedLogin,
   requireAuth,
-} from '../lib/auth';
+} from '../../lib/auth';
 import {
   changePasswordSchema,
   loginSchema,
   registerSchema,
   updateProfileSchema,
-} from '../lib/validation';
+} from '../../lib/validation';
 
 export const authRoutes = new Hono<AppContextEnv>();
 

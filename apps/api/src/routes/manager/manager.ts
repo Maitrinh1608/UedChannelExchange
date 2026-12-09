@@ -1,10 +1,10 @@
 import { Hono } from 'hono';
-import type { AppContextEnv, PricingRule } from '../types';
-import { requireManager } from '../lib/auth';
-import { generateId } from '../lib/crypto';
-import { forceResetStudentPassword, issueResetCodeForUser } from '../lib/reset-code';
-import { normalizeVietnameseText } from '../lib/card-matcher';
-import { moderationDecisionSchema, updateReportStatusSchema } from '../lib/validation';
+import type { AppContextEnv, PricingRule } from '../../types';
+import { requireManager } from '../../lib/auth';
+import { generateId } from '../../lib/crypto';
+import { forceResetStudentPassword, issueResetCodeForUser } from '../../lib/reset-code';
+import { normalizeVietnameseText } from '../../lib/card-matcher';
+import { moderationDecisionSchema, updateReportStatusSchema } from '../../lib/validation';
 
 export const managerRoutes = new Hono<AppContextEnv>();
 

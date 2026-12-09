@@ -20,11 +20,12 @@ import {
   api,
   type AdminOverviewData,
   type ManagerAccount,
-} from '../lib/api';
-import { useAuth } from '../context/AuthContext';
-import { formatDateTime } from '../lib/format';
-import { ManagementShell, type SidebarNavItem } from '../components/ManagementShell';
-import { ListingConfigSection } from '../components/ListingConfigSection';
+} from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
+import { formatDateTime } from '../../lib/format';
+import { AdminLayout } from '../../layout/AdminLayout';
+import type { SidebarNavItem } from '../../layout/ManagementShell';
+import { ListingConfigSection } from '../../components/ListingConfigSection';
 
 export type AdminSection =
   | 'overview'
@@ -240,11 +241,7 @@ export function AdminPage({ section }: { section: AdminSection }) {
               : 'Tài khoản Manager';
 
   return (
-    <ManagementShell
-      requiredRole="admin"
-      portalTitle="Quản trị hệ thống"
-      navItems={ADMIN_NAV_ITEMS}
-    >
+    <AdminLayout portalTitle="Quản trị hệ thống" navItems={ADMIN_NAV_ITEMS}>
       <h1 className="page-heading">{sectionHeading}</h1>
       <p className="page-sub">
         Cấu hình dữ liệu hệ thống UedChannelExchange và quản lý tài khoản Manager.
@@ -658,6 +655,6 @@ export function AdminPage({ section }: { section: AdminSection }) {
           )}
         </div>
       )}
-    </ManagementShell>
+    </AdminLayout>
   );
 }

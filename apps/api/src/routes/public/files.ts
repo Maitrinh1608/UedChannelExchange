@@ -1,20 +1,20 @@
 import { Hono } from 'hono';
-import type { AppContextEnv } from '../types';
-import { requireAuth } from '../lib/auth';
-import { generateId } from '../lib/crypto';
+import type { AppContextEnv } from '../../types';
+import { requireAuth } from '../../lib/auth';
+import { generateId } from '../../lib/crypto';
 import {
   ALLOWED_IMAGE_MIMES,
   ALLOWED_VIDEO_MIMES,
   FILE_LIMITS,
   sanitizeFileName,
-} from '../lib/validation';
+} from '../../lib/validation';
 import {
   downloadObject,
   getBucketForPurpose,
   StorageError,
   uploadObject,
   type StoragePurpose,
-} from '../lib/storage';
+} from '../../lib/storage';
 
 export const fileRoutes = new Hono<AppContextEnv>();
 

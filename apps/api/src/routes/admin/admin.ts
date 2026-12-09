@@ -1,10 +1,10 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { AppContextEnv, PricingRule } from '../types';
-import { requireAdmin, requireStaff } from '../lib/auth';
-import { generateId, hashPassword } from '../lib/crypto';
-import { normalizeVietnameseText } from '../lib/card-matcher';
-import { issueResetCodeForUser } from '../lib/reset-code';
+import type { AppContextEnv, PricingRule } from '../../types';
+import { requireAdmin, requireStaff } from '../../lib/auth';
+import { generateId, hashPassword } from '../../lib/crypto';
+import { normalizeVietnameseText } from '../../lib/card-matcher';
+import { issueResetCodeForUser } from '../../lib/reset-code';
 
 export const adminRoutes = new Hono<AppContextEnv>();
 

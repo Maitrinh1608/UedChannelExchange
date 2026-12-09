@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Trash2, Upload } from 'lucide-react';
-import { api, type AttachmentItem, type Category, type ItemConditionConfig, type ListingTypeConfig, type PickupAreaConfig } from '../lib/api';
-import { FILE_LIMITS } from '../lib/constants';
-import { useAuth } from '../context/AuthContext';
-import { StudentRoleNotice } from '../components/StudentRoleGuard';
-import { inferPricingRule } from '../lib/format';
+import { api, type AttachmentItem, type Category, type ItemConditionConfig, type ListingTypeConfig, type PickupAreaConfig } from '../../lib/api';
+import { FILE_LIMITS } from '../../lib/constants';
+import { useAuth } from '../../context/AuthContext';
+import { StudentRoleNotice } from '../../components/StudentRoleGuard';
+import { inferPricingRule } from '../../lib/format';
 
 export function PostListingPage() {
   const { id: editId } = useParams<{ id: string }>();

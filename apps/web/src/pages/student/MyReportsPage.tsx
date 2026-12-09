@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api, type ReportItem } from '../lib/api';
-import { useAuth } from '../context/AuthContext';
-import { formatDateTime, getReportStatusLabel } from '../lib/format';
-import { StudentRoleNotice } from '../components/StudentRoleGuard';
+import { api, type ReportItem } from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
+import { formatDateTime, getReportStatusLabel } from '../../lib/format';
+import { StudentRoleNotice } from '../../components/StudentRoleGuard';
 
 export function MyReportsPage() {
   const { user, loading: authLoading } = useAuth();

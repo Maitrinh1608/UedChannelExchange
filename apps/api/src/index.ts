@@ -1,13 +1,13 @@
 import { Hono } from 'hono';
 import type { AppContextEnv } from './types';
 import { attachAuthMiddleware } from './lib/auth';
-import { authRoutes } from './routes/auth';
-import { listingRoutes } from './routes/listings';
-import { fileRoutes } from './routes/files';
-import { conversationRoutes } from './routes/conversations';
-import { reportRoutes } from './routes/reports';
-import { managerRoutes } from './routes/manager';
-import { adminRoutes } from './routes/admin';
+import { authRoutes } from './routes/student/auth';
+import { listingRoutes } from './routes/public/listings';
+import { fileRoutes } from './routes/public/files';
+import { conversationRoutes } from './routes/student/conversations';
+import { reportRoutes } from './routes/student/reports';
+import { managerRoutes } from './routes/manager/manager';
+import { adminRoutes } from './routes/admin/admin';
 import { isSupabaseConfigured } from './lib/storage';
 
 export function createApp() {

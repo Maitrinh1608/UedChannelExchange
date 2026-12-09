@@ -17,8 +17,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { api, type Listing, type ReportItem, type StudentAccount } from '../lib/api';
-import { useAuth } from '../context/AuthContext';
+import { api, type Listing, type ReportItem, type StudentAccount } from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
 import {
   formatDateTime,
   formatVnd,
@@ -26,9 +26,10 @@ import {
   getModerationLabel,
   getReportStatusLabel,
   inferPricingRule,
-} from '../lib/format';
-import { ManagementShell, type SidebarNavGroup } from '../components/ManagementShell';
-import { ListingConfigSection } from '../components/ListingConfigSection';
+} from '../../lib/format';
+import { ManagerLayout } from '../../layout/ManagerLayout';
+import type { SidebarNavGroup } from '../../layout/ManagementShell';
+import { ListingConfigSection } from '../../components/ListingConfigSection';
 
 export type ManagerSection =
   | 'listings'
@@ -309,11 +310,7 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
     (studentSort !== 'newest' ? 1 : 0);
 
   return (
-    <ManagementShell
-      requiredRole="manager"
-      portalTitle="Khu vực Quản lý"
-      navGroups={MANAGER_NAV_GROUPS}
-    >
+    <ManagerLayout portalTitle="Khu vực Quản lý" navGroups={MANAGER_NAV_GROUPS}>
       <h1 className="page-heading">{sectionHeading}</h1>
       <p className="page-sub">
         Duyệt bài đăng sinh viên trước khi công khai, quản lý tài khoản sinh viên và xử lý báo cáo.
@@ -967,6 +964,6 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
           </div>
         </div>
       )}
-    </ManagementShell>
+    </ManagerLayout>
   );
 }

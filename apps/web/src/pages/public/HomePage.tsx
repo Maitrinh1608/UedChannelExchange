@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { PlusCircle, Search, SlidersHorizontal } from 'lucide-react';
-import { api, type Category, type Listing, type ListingTypeConfig, type PickupAreaConfig } from '../lib/api';
-import { ListingCard } from '../components/ListingCard';
-import { useAuth, type AuthModalTab } from '../context/AuthContext';
+import { api, type Category, type Listing, type ListingTypeConfig, type PickupAreaConfig } from '../../lib/api';
+import { ListingCard } from '../../components/ListingCard';
+import { useAuth, type AuthModalTab } from '../../context/AuthContext';
 
 export function HomePage({ initialAuthTab }: { initialAuthTab?: AuthModalTab }) {
   const { user, openAuthModal } = useAuth();

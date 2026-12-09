@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
-import type { AppContextEnv } from '../types';
-import { requireAuth, requireStudent } from '../lib/auth';
-import { generateId } from '../lib/crypto';
-import { createReportSchema } from '../lib/validation';
+import type { AppContextEnv } from '../../types';
+import { requireAuth, requireStudent } from '../../lib/auth';
+import { generateId } from '../../lib/crypto';
+import { createReportSchema } from '../../lib/validation';
 
 export const reportRoutes = new Hono<AppContextEnv>();
 

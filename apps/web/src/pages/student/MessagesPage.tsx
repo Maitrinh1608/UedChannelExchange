@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Flag, Send } from 'lucide-react';
-import { api, type ChatMessage, type ConversationSummary } from '../lib/api';
-import { useAuth } from '../context/AuthContext';
-import { formatDateTime, formatVnd } from '../lib/format';
-import { ReportModal } from '../components/ReportModal';
-import { StudentRoleNotice } from '../components/StudentRoleGuard';
+import { api, type ChatMessage, type ConversationSummary } from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
+import { formatDateTime, formatVnd } from '../../lib/format';
+import { ReportModal } from '../../components/ReportModal';
+import { StudentRoleNotice } from '../../components/StudentRoleGuard';
 
 export function MessagesPage() {
   const { conversationId } = useParams<{ conversationId: string }>();
