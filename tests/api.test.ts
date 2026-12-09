@@ -1620,6 +1620,24 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       failRedis = false;
       const afterRecover = await processBackgroundJobs(env, 10);
       expect(afterRecover.accepted).toBe(0);
+
+      // Simulate reaching daily quota (5/5) -> API returns 429 + exact Vietnamese message and /api/config reflects emailDailyQuotaReached=true
+      const todayKey = `quota:email:${new Date().toISOString().slice(0, 10)}`;
+      kv.set(todayKey, { val: '5', expMs: Date.now() + 3600_000 });
+      const quotaRes = await req('/api/auth/register/email-code', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '10.3.0.2' },
+        json: { studentId: '0007776663' },
+      });
+      expect(quotaRes.status).toBe(429);
+      const quotaBody = (await quotaRes.json()) as { error: string };
+      expect(quotaBody.error).toBe(
+        'Đã hết lượt gửi mã hôm nay. Bạn có thể đăng ký ngay bằng cách đối chiếu thẻ sinh viên.'
+      );
+      const cfgQuota = (await (await req('/api/config')).json()) as {
+        emailDailyQuotaReached?: boolean;
+      };
+      expect(cfgQuota.emailDailyQuotaReached).toBe(true);
     } finally {
       setRedisTestRunner(null);
       setEmailTestSender(null);

@@ -297,6 +297,7 @@ export const api = {
       pickupAreas: PickupAreaConfig[];
       supportContact: string;
       emailVerificationEnabled?: boolean;
+      emailDailyQuotaReached?: boolean;
       emailDomain?: string;
     }>('/config'),
 

@@ -102,7 +102,7 @@ authRoutes.post('/register/email-code', async (c) => {
   if (quotaState.count >= dailyQuota) {
     return rateLimitedResponse(
       c,
-      'Hệ thống đã tạm chạm hạn mức gửi email miễn phí trong ngày. Vui lòng chọn "Đối chiếu thẻ sinh viên".',
+      'Đã hết lượt gửi mã hôm nay. Bạn có thể đăng ký ngay bằng cách đối chiếu thẻ sinh viên.',
       quotaState.ttlSeconds || 3600
     );
   }

@@ -24,6 +24,7 @@ export function AuthModal() {
   const [view, setView] = useState<ModalView>(authModalTab);
   const [supportContact, setSupportContact] = useState('');
   const [emailVerificationEnabled, setEmailVerificationEnabled] = useState(false);
+  const [emailDailyQuotaReached, setEmailDailyQuotaReached] = useState(false);
   const [emailDomain, setEmailDomain] = useState('ued.udn.vn');
 
   // Login form state
@@ -125,6 +126,7 @@ export function AuthModal() {
         .then((res) => {
           setSupportContact(res.supportContact || '');
           setEmailVerificationEnabled(Boolean(res.emailVerificationEnabled));
+          setEmailDailyQuotaReached(Boolean(res.emailDailyQuotaReached));
           if (res.emailDomain) setEmailDomain(res.emailDomain);
         })
         .catch(() => undefined);
@@ -295,11 +297,14 @@ export function AuthModal() {
       setEmailJobMessage(res.statusMessage);
       setEmailCooldownSec(60);
     } catch (err) {
-      setRegError(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Không thể gửi mã qua email lúc này. Bạn hãy chọn Đối chiếu thẻ sinh viên.'
-      );
+          : 'Không thể gửi mã qua email lúc này. Bạn hãy chọn Đối chiếu thẻ sinh viên.';
+      if (msg.includes('Đã hết lượt gửi mã hôm nay')) {
+        setEmailDailyQuotaReached(true);
+      }
+      setRegError(msg);
     } finally {
       setSendingEmailOtp(false);
     }
@@ -762,6 +767,24 @@ export function AuthModal() {
                         Luồng gửi mã qua email trường hiện đang tạm tắt trên hệ thống (chưa cấu
                         hình dịch vụ gửi mail / tên miền xác minh). Vui lòng dùng{' '}
                         <strong>Đối chiếu thẻ sinh viên</strong> để hoàn tất đăng ký.
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        style={{ marginTop: '0.5rem' }}
+                        onClick={() => {
+                          setVerificationMethod('card');
+                          setRegError(null);
+                        }}
+                      >
+                        Chuyển sang Đối chiếu thẻ sinh viên
+                      </button>
+                    </div>
+                  ) : emailDailyQuotaReached ? (
+                    <div className="alert alert-warning" style={{ marginBottom: 0 }}>
+                      <div>
+                        Đã hết lượt gửi mã hôm nay. Bạn có thể đăng ký ngay bằng cách đối chiếu
+                        thẻ sinh viên.
                       </div>
                       <button
                         type="button"

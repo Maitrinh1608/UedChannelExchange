@@ -210,7 +210,11 @@ async function processSingleJob(env: Env, jobId: string): Promise<'accepted' | '
       await env.DB.prepare(
         `UPDATE background_jobs SET status = 'failed', attempts = attempts + 1, last_error = ?, updated_at = ? WHERE id = ?`
       )
-        .bind('Hệ thống đã đạt giới hạn gửi email miễn phí trong ngày.', nowIso, claimed.id)
+        .bind(
+          'Đã hết lượt gửi mã hôm nay. Bạn có thể đăng ký ngay bằng cách đối chiếu thẻ sinh viên.',
+          nowIso,
+          claimed.id
+        )
         .run();
       return 'failed';
     }

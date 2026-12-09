@@ -3,8 +3,8 @@ import type { AppContextEnv, PricingRule } from '../../types';
 import { requireAuth, requireStudent } from '../../lib/auth';
 import { generateId } from '../../lib/crypto';
 import { fulfillmentUpdateSchema, listingInputSchema } from '../../lib/validation';
-import { getEmailDomain, isEmailVerificationEnabled } from '../../lib/email-provider';
-import { enforceRateRules, RATE_LIMIT_POLICIES } from '../../lib/rate-limit';
+import { getEmailDailyQuota, getEmailDomain, isEmailVerificationEnabled } from '../../lib/email-provider';
+import { atomicGetLimit, enforceRateRules, RATE_LIMIT_POLICIES } from '../../lib/rate-limit';
 
 export const listingRoutes = new Hono<AppContextEnv>();
 
@@ -135,6 +135,14 @@ listingRoutes.get('/config', async (c) => {
       .first<{ value: string }>(),
   ]);
 
+  const emailEnabled = isEmailVerificationEnabled(c.env);
+  let emailDailyQuotaReached = false;
+  if (emailEnabled) {
+    const todayKey = `quota:email:${new Date().toISOString().slice(0, 10)}`;
+    const qState = await atomicGetLimit(c.env, todayKey).catch(() => ({ count: 0, ttlSeconds: 0 }));
+    emailDailyQuotaReached = qState.count >= getEmailDailyQuota(c.env);
+  }
+
   return c.json({
     listingTypes: (typesRes.results || []).map((t) => ({
       code: t.code,
@@ -163,7 +171,8 @@ listingRoutes.get('/config', async (c) => {
       isActive: a.is_active === 1,
     })),
     supportContact: supportRow?.value || '',
-    emailVerificationEnabled: isEmailVerificationEnabled(c.env),
+    emailVerificationEnabled: emailEnabled,
+    emailDailyQuotaReached,
     emailDomain: getEmailDomain(c.env),
   });
 });
