@@ -18,7 +18,7 @@ export function StudentFooter() {
               <strong className="text-base text-white">UedChannelExchange</strong>
             </div>
             <p className="m-0 leading-relaxed">
-              Kênh thanh lý, tặng 0đ và tìm đồ dùng sinh hoạt dành riêng cho sinh viên Trường Đại
+              Kênh trao đổi vật dụng dành riêng cho sinh viên Trường Đại
               học Sư phạm – Đại học Đà Nẵng.
             </p>
           </div>
@@ -99,7 +99,6 @@ export function StudentFooter() {
               Giao nhận & An toàn
             </h3>
             <ul className="m-0 list-none space-y-1.5 p-0 text-white/80">
-              <li>Chỉ giao nhận trực tiếp quanh khu vực trường, KTX UED và Hòa Khánh.</li>
               <li>Kiểm tra kỹ món đồ trước khi nhận, trao đổi điểm hẹn cụ thể qua chat.</li>
               <li>Dùng nút Báo vấn đề kèm ảnh/video minh chứng nếu phát sinh sự cố.</li>
             </ul>
