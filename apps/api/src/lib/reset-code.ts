@@ -32,27 +32,83 @@ export async function issueResetCodeForUser(
   const nowIso = new Date().toISOString();
   const expiresAt = new Date(Date.now() + CODE_EXPIRY_MS).toISOString();
   const codeId = generateId();
+  const auditId = generateId();
   const code = generateSixDigitCode();
   const codeHash = await hashResetCode(env, targetUserId, codeId, code);
 
-  // Vô hiệu hóa các mã cũ còn hiệu lực trước khi cấp mã mới
-  await db
-    .prepare(
-      `UPDATE password_reset_codes
-       SET revoked_at = ?
-       WHERE user_id = ? AND used_at IS NULL AND revoked_at IS NULL`
-    )
-    .bind(nowIso, targetUserId)
-    .run();
+  await db.batch([
+    // Vô hiệu hóa các mã cũ còn hiệu lực trước khi cấp mã mới
+    db
+      .prepare(
+        `UPDATE password_reset_codes
+         SET revoked_at = ?
+         WHERE user_id = ? AND used_at IS NULL AND revoked_at IS NULL`
+      )
+      .bind(nowIso, targetUserId),
+    db
+      .prepare(
+        `INSERT INTO password_reset_codes (
+          id, user_id, code_hash, issued_by, failed_attempts, expires_at, created_at
+        ) VALUES (?, ?, ?, ?, 0, ?, ?)`
+      )
+      .bind(codeId, targetUserId, codeHash, issuedByUserId, expiresAt, nowIso),
+    db
+      .prepare(
+        `INSERT INTO password_reset_audit_logs (
+          id, actor_id, target_user_id, action_type, created_at
+        ) VALUES (?, ?, ?, 'issue_code', ?)`
+      )
+      .bind(auditId, issuedByUserId, targetUserId, nowIso),
+  ]);
 
-  await db
-    .prepare(
-      `INSERT INTO password_reset_codes (
-        id, user_id, code_hash, issued_by, failed_attempts, expires_at, created_at
-      ) VALUES (?, ?, ?, ?, 0, ?, ?)`
-    )
-    .bind(codeId, targetUserId, codeHash, issuedByUserId, expiresAt, nowIso)
-    .run();
+  return { code, expiresAt };
+}
+
+export async function forceResetStudentPassword(
+  db: D1Database,
+  env: Env,
+  targetUserId: string,
+  issuedByUserId: string
+): Promise<{ code: string; expiresAt: string }> {
+  const nowIso = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + CODE_EXPIRY_MS).toISOString();
+  const codeId = generateId();
+  const auditId = generateId();
+  const code = generateSixDigitCode();
+  const codeHash = await hashResetCode(env, targetUserId, codeId, code);
+
+  // Thực hiện đồng bộ trong 1 batch transaction: nếu cấp mã lỗi, trạng thái tài khoản giữ nguyên
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE users
+         SET password_hash = 'PASSWORD_RESET_REQUIRED', updated_at = ?
+         WHERE id = ? AND role = 'student'`
+      )
+      .bind(nowIso, targetUserId),
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetUserId),
+    db
+      .prepare(
+        `UPDATE password_reset_codes
+         SET revoked_at = ?
+         WHERE user_id = ? AND used_at IS NULL AND revoked_at IS NULL`
+      )
+      .bind(nowIso, targetUserId),
+    db
+      .prepare(
+        `INSERT INTO password_reset_codes (
+          id, user_id, code_hash, issued_by, failed_attempts, expires_at, created_at
+        ) VALUES (?, ?, ?, ?, 0, ?, ?)`
+      )
+      .bind(codeId, targetUserId, codeHash, issuedByUserId, expiresAt, nowIso),
+    db
+      .prepare(
+        `INSERT INTO password_reset_audit_logs (
+          id, actor_id, target_user_id, action_type, created_at
+        ) VALUES (?, ?, ?, 'force_reset', ?)`
+      )
+      .bind(auditId, issuedByUserId, targetUserId, nowIso),
+  ]);
 
   return { code, expiresAt };
 }

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { AppContextEnv, PricingRule } from '../types';
 import { requireManager } from '../lib/auth';
 import { generateId } from '../lib/crypto';
-import { issueResetCodeForUser } from '../lib/reset-code';
+import { forceResetStudentPassword, issueResetCodeForUser } from '../lib/reset-code';
 import { normalizeVietnameseText } from '../lib/card-matcher';
 import { moderationDecisionSchema, updateReportStatusSchema } from '../lib/validation';
 
@@ -505,5 +505,28 @@ managerRoutes.post('/students/:id/reset-code', async (c) => {
     code: issued.code,
     expiresAt: issued.expiresAt,
     message: 'Đã cấp mã đặt lại mật khẩu 6 chữ số (hiệu lực 10 phút, dùng một lần).',
+  });
+});
+
+managerRoutes.post('/students/:id/force-reset-password', async (c) => {
+  const actor = c.get('user')!;
+  const targetId = c.req.param('id');
+
+  const target = await c.env.DB.prepare('SELECT id, role, full_name FROM users WHERE id = ?')
+    .bind(targetId)
+    .first<{ id: string; role: string; full_name: string }>();
+
+  if (!target) {
+    return c.json({ error: 'Không tìm thấy tài khoản sinh viên.' }, 404);
+  }
+  if (target.role !== 'student') {
+    return c.json({ error: 'Manager chỉ được đặt lại mật khẩu cho tài khoản sinh viên.' }, 403);
+  }
+
+  const issued = await forceResetStudentPassword(c.env.DB, c.env, targetId, actor.id);
+  return c.json({
+    code: issued.code,
+    expiresAt: issued.expiresAt,
+    message: `Đã đặt lại mật khẩu của ${target.full_name}, đăng xuất mọi thiết bị và cấp mã 6 số mới.`,
   });
 });

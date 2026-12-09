@@ -1,14 +1,28 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppContextEnv, PricingRule } from '../types';
-import { requireAdmin } from '../lib/auth';
+import { requireAdmin, requireStaff } from '../lib/auth';
 import { generateId, hashPassword } from '../lib/crypto';
 import { normalizeVietnameseText } from '../lib/card-matcher';
 import { issueResetCodeForUser } from '../lib/reset-code';
 
 export const adminRoutes = new Hono<AppContextEnv>();
 
-adminRoutes.use('*', requireAdmin);
+// Các route chỉ dành riêng cho Admin
+adminRoutes.use('/overview', requireAdmin);
+adminRoutes.use('/managers', requireAdmin);
+adminRoutes.use('/managers/*', requireAdmin);
+adminRoutes.use('/support-contact', requireAdmin);
+
+// Các route cấu hình bài đăng dùng chung cho Admin và Manager
+adminRoutes.use('/listing-types', requireStaff);
+adminRoutes.use('/listing-types/*', requireStaff);
+adminRoutes.use('/categories', requireStaff);
+adminRoutes.use('/categories/*', requireStaff);
+adminRoutes.use('/item-conditions', requireStaff);
+adminRoutes.use('/item-conditions/*', requireStaff);
+adminRoutes.use('/pickup-areas', requireStaff);
+adminRoutes.use('/pickup-areas/*', requireStaff);
 
 function toSlug(name: string): string {
   return normalizeVietnameseText(name).replace(/\s+/g, '-').slice(0, 60) || 'muc-moi';

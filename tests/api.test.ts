@@ -33,7 +33,22 @@ function createSqliteD1Adapter(sqlite: DatabaseSync): D1Database {
     return stmt;
   }
 
-  return { prepare } as unknown as D1Database;
+  async function batch(statements: Array<{ run: () => Promise<unknown> }>) {
+    sqlite.exec('BEGIN');
+    try {
+      const results = [];
+      for (const s of statements) {
+        results.push(await s.run());
+      }
+      sqlite.exec('COMMIT');
+      return results;
+    } catch (err) {
+      sqlite.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  return { prepare, batch } as unknown as D1Database;
 }
 
 function extractCookie(res: Response): string {
@@ -440,7 +455,8 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     // Student cannot call manager or admin APIs; Manager cannot call admin APIs; Admin cannot call manager APIs or student-only POST
     expect((await req('/api/manager/students', { cookie: studentACookie })).status).toBe(403);
     expect((await req('/api/admin/categories', { cookie: studentACookie })).status).toBe(403);
-    expect((await req('/api/admin/categories', { cookie: managerCookie })).status).toBe(403);
+    expect((await req('/api/admin/categories', { cookie: managerCookie })).status).toBe(200);
+    expect((await req('/api/admin/managers', { cookie: managerCookie })).status).toBe(403);
     expect((await req('/api/manager/students', { cookie: adminCookie })).status).toBe(403);
     expect(
       (
@@ -1012,5 +1028,199 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     expect(resEmpty.stats.total).toBe(3);
     expect(resEmpty.pagination.filteredTotal).toBe(0);
     expect(resEmpty.students.length).toBe(0);
+  });
+
+  it('12. Manager can CRUD all 4 listing config sections & Admin sees changes; Manager blocked from Admin-only APIs', async () => {
+    const mgrLogin = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: 'mgr-quan-ly-ktx-ued', password: 'MgrNewPass@2026' },
+    });
+    const freshMgrCookie = extractCookie(mgrLogin);
+
+    // Manager is blocked from Admin-only routes
+    expect((await req('/api/admin/overview', { cookie: freshMgrCookie })).status).toBe(403);
+    expect((await req('/api/admin/managers', { cookie: freshMgrCookie })).status).toBe(403);
+    expect((await req('/api/admin/support-contact', { cookie: freshMgrCookie })).status).toBe(403);
+
+    // Student is blocked from config routes
+    expect((await req('/api/admin/categories', { cookie: studentACookie })).status).toBe(403);
+    expect((await req('/api/admin/listing-types', { cookie: studentACookie })).status).toBe(403);
+
+    // Manager creates item in all 4 config sections
+    const ltCreate = await req('/api/admin/listing-types', {
+      method: 'POST',
+      cookie: freshMgrCookie,
+      json: { displayName: 'Nhượng phòng trọ', pricingRule: 'sell_price', sortOrder: 12, isActive: true },
+    });
+    expect(ltCreate.status).toBe(201);
+    const ltCode = ((await ltCreate.json()) as { code: string }).code;
+
+    const catCreate = await req('/api/admin/categories', {
+      method: 'POST',
+      cookie: freshMgrCookie,
+      json: { name: 'Nhạc cụ sinh viên', sortOrder: 12, isActive: true },
+    });
+    expect(catCreate.status).toBe(201);
+    const catId = ((await catCreate.json()) as { id: string }).id;
+
+    const condCreate = await req('/api/admin/item-conditions', {
+      method: 'POST',
+      cookie: freshMgrCookie,
+      json: { name: 'Như mới 99%', sortOrder: 12, isActive: true },
+    });
+    expect(condCreate.status).toBe(201);
+    const condId = ((await condCreate.json()) as { id: string }).id;
+
+    const areaCreate = await req('/api/admin/pickup-areas', {
+      method: 'POST',
+      cookie: freshMgrCookie,
+      json: { name: 'Cổng chính UED', sortOrder: 12, isActive: true },
+    });
+    expect(areaCreate.status).toBe(201);
+    const areaId = ((await areaCreate.json()) as { id: string }).id;
+
+    // Admin immediately sees all 4 items created by Manager
+    const admCats = (await (await req('/api/admin/categories', { cookie: adminCookie })).json()) as {
+      categories: Array<{ id: string; name: string }>;
+    };
+    expect(admCats.categories.some((c) => c.id === catId && c.name === 'Nhạc cụ sinh viên')).toBe(true);
+
+    // Manager deletes unused config items cleanly
+    expect((await req(`/api/admin/listing-types/${ltCode}`, { method: 'DELETE', cookie: freshMgrCookie })).status).toBe(200);
+    expect((await req(`/api/admin/categories/${catId}`, { method: 'DELETE', cookie: freshMgrCookie })).status).toBe(200);
+    expect((await req(`/api/admin/item-conditions/${condId}`, { method: 'DELETE', cookie: freshMgrCookie })).status).toBe(200);
+    expect((await req(`/api/admin/pickup-areas/${areaId}`, { method: 'DELETE', cookie: freshMgrCookie })).status).toBe(200);
+  });
+
+  it('13. Manager issue_code vs force_reset_password flows + audit logs + lock preservation', async () => {
+    const mgrLogin = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: 'mgr-quan-ly-ktx-ued', password: 'MgrNewPass@2026' },
+    });
+    const freshMgrCookie = extractCookie(mgrLogin);
+
+    // Student A logs in with current password
+    const stuALogin1 = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: '0001202601', password: 'NewPassword123!' },
+    });
+    expect(stuALogin1.status).toBe(200);
+    const stuACookie1 = extractCookie(stuALogin1);
+    const stuAId = ((await stuALogin1.json()) as { user: { id: string } }).user.id;
+
+    // Student cannot call force-reset-password
+    expect(
+      (
+        await req(`/api/manager/students/${stuAId}/force-reset-password`, {
+          method: 'POST',
+          cookie: stuACookie1,
+        })
+      ).status
+    ).toBe(403);
+
+    // A. Issue reset code only -> old session & old password still work until reset confirm
+    const issueRes = await req(`/api/manager/students/${stuAId}/reset-code`, {
+      method: 'POST',
+      cookie: freshMgrCookie,
+    });
+    expect(issueRes.status).toBe(200);
+    const meStillOk = (await (await req('/api/auth/me', { cookie: stuACookie1 })).json()) as {
+      user: { id: string } | null;
+    };
+    expect(meStillOk.user?.id).toBe(stuAId);
+
+    // B. Force reset immediately -> invalidates old password, revokes all sessions, issues new 6-digit code
+    const forceRes = await req(`/api/manager/students/${stuAId}/force-reset-password`, {
+      method: 'POST',
+      cookie: freshMgrCookie,
+    });
+    expect(forceRes.status).toBe(200);
+    const forceData = (await forceRes.json()) as { code: string };
+    expect(forceData.code).toMatch(/^\d{6}$/);
+
+    // Old session is immediately revoked
+    const meRevoked = (await (await req('/api/auth/me', { cookie: stuACookie1 })).json()) as {
+      user: unknown;
+    };
+    expect(meRevoked.user).toBeNull();
+
+    // Old password login is immediately rejected (403 PASSWORD_RESET_REQUIRED)
+    const oldPwLogin = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: '0001202601', password: 'NewPassword123!' },
+    });
+    expect(oldPwLogin.status).toBe(403);
+
+    // Re-issuing a code does not restore old password
+    const reissueRes = await req(`/api/manager/students/${stuAId}/reset-code`, {
+      method: 'POST',
+      cookie: freshMgrCookie,
+    });
+    expect(reissueRes.status).toBe(200);
+    const reissueCode = ((await reissueRes.json()) as { code: string }).code;
+
+    // Old force-reset code is now revoked, only new reissued code works
+    const verifyOldCode = await req('/api/auth/reset-password/verify', {
+      method: 'POST',
+      json: { identifier: '0001202601', code: forceData.code },
+    });
+    expect(verifyOldCode.status).toBe(400);
+
+    const verifyNewCode = await req('/api/auth/reset-password/verify', {
+      method: 'POST',
+      json: { identifier: '0001202601', code: reissueCode },
+    });
+    expect(verifyNewCode.status).toBe(200);
+    const resetToken = ((await verifyNewCode.json()) as { resetToken: string }).resetToken;
+
+    const confirmRes = await req('/api/auth/reset-password/confirm', {
+      method: 'POST',
+      json: {
+        resetToken,
+        newPassword: 'StudentNewPass@456',
+        confirmPassword: 'StudentNewPass@456',
+      },
+    });
+    expect(confirmRes.status).toBe(200);
+
+    // New password logs in successfully
+    const newPwLogin = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: '0001202601', password: 'StudentNewPass@456' },
+    });
+    expect(newPwLogin.status).toBe(200);
+
+    // Force reset on a locked student preserves is_locked = 1
+    await req(`/api/manager/students/${stuAId}/lock`, {
+      method: 'PATCH',
+      cookie: freshMgrCookie,
+      json: { locked: true, reason: 'Kiểm tra giữ trạng thái khóa khi reset' },
+    });
+    const forceLockedRes = await req(`/api/manager/students/${stuAId}/force-reset-password`, {
+      method: 'POST',
+      cookie: freshMgrCookie,
+    });
+    expect(forceLockedRes.status).toBe(200);
+    const lockedRow = sqlite
+      .prepare('SELECT is_locked, password_hash FROM users WHERE id = ?')
+      .get(stuAId) as { is_locked: number; password_hash: string };
+    expect(lockedRow.is_locked).toBe(1);
+    expect(lockedRow.password_hash).toBe('PASSWORD_RESET_REQUIRED');
+
+    // Unlock student back
+    await req(`/api/manager/students/${stuAId}/lock`, {
+      method: 'PATCH',
+      cookie: freshMgrCookie,
+      json: { locked: false },
+    });
+
+    // Audit logs recorded both issue_code and force_reset
+    const audits = sqlite
+      .prepare(
+        'SELECT actor_id, target_user_id, action_type FROM password_reset_audit_logs WHERE target_user_id = ? ORDER BY created_at ASC'
+      )
+      .all(stuAId) as Array<{ actor_id: string; target_user_id: string; action_type: string }>;
+    expect(audits.some((a) => a.action_type === 'issue_code')).toBe(true);
+    expect(audits.filter((a) => a.action_type === 'force_reset').length).toBe(2);
   });
 });

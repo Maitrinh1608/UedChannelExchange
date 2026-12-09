@@ -5,9 +5,14 @@ import {
   ClipboardCheck,
   Copy,
   Flag,
+  FolderTree,
   KeyRound,
   Lock,
+  MapPin,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
+  Tags,
   Unlock,
   Users,
   X,
@@ -22,14 +27,36 @@ import {
   getReportStatusLabel,
   inferPricingRule,
 } from '../lib/format';
-import { ManagementShell, type SidebarNavItem } from '../components/ManagementShell';
+import { ManagementShell, type SidebarNavGroup } from '../components/ManagementShell';
+import { ListingConfigSection } from '../components/ListingConfigSection';
 
-export type ManagerSection = 'listings' | 'students' | 'reports';
+export type ManagerSection =
+  | 'listings'
+  | 'students'
+  | 'reports'
+  | 'listing-types'
+  | 'categories'
+  | 'item-conditions'
+  | 'pickup-areas';
 
-const MANAGER_NAV_ITEMS: SidebarNavItem[] = [
-  { to: '/manager/listings', label: 'Duyệt bài đăng', icon: <ClipboardCheck size={17} /> },
-  { to: '/manager/students', label: 'Sinh viên', icon: <Users size={17} /> },
-  { to: '/manager/reports', label: 'Báo cáo & minh chứng', icon: <Flag size={17} /> },
+const MANAGER_NAV_GROUPS: SidebarNavGroup[] = [
+  {
+    title: 'Vận hành',
+    items: [
+      { to: '/manager/listings', label: 'Duyệt bài đăng', icon: <ClipboardCheck size={17} /> },
+      { to: '/manager/students', label: 'Sinh viên', icon: <Users size={17} /> },
+      { to: '/manager/reports', label: 'Báo cáo & minh chứng', icon: <Flag size={17} /> },
+    ],
+  },
+  {
+    title: 'Cấu hình bài đăng',
+    items: [
+      { to: '/manager/listing-types', label: 'Loại bài đăng', icon: <Tags size={17} /> },
+      { to: '/manager/categories', label: 'Danh mục đồ dùng', icon: <FolderTree size={17} /> },
+      { to: '/manager/item-conditions', label: 'Tình trạng món đồ', icon: <SlidersHorizontal size={17} /> },
+      { to: '/manager/pickup-areas', label: 'Khu vực giao nhận', icon: <MapPin size={17} /> },
+    ],
+  },
 ];
 
 export function ManagerPage({ section }: { section: ManagerSection }) {
@@ -80,8 +107,21 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
     totalPages: 1,
   });
   const [lockReasons, setLockReasons] = useState<Record<string, string>>({});
-  const [issuedResetCodes, setIssuedResetCodes] = useState<Record<string, { code: string; expiresAt: string }>>({});
+  const [issuedResetCodes, setIssuedResetCodes] = useState<
+    Record<string, { code: string; expiresAt: string; mode: 'issue_code' | 'force_reset' }>
+  >({});
   const [copiedResetId, setCopiedResetId] = useState<string | null>(null);
+  const [forceResetTarget, setForceResetTarget] = useState<StudentAccount | null>(null);
+  const [forceResetting, setForceResetting] = useState(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(
+    Boolean(
+      studentClass !== 'all' ||
+        studentMajor !== 'all' ||
+        studentFrom ||
+        studentTo ||
+        studentSort !== 'newest'
+    )
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -109,7 +149,7 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
           initial[r.id] = { status: r.status, note: r.resolutionNote || '' };
         }
         setReportEdits(initial);
-      } else {
+      } else if (section === 'students') {
         const res = await api.managerGetStudents({
           q: studentQuery,
           status: studentFilter,
@@ -148,10 +188,15 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
   useEffect(() => {
     setNotice(null);
     setError(null);
-    if (user?.role === 'manager') {
+    if (
+      user?.role === 'manager' &&
+      (section === 'listings' || section === 'students' || section === 'reports')
+    ) {
       void loadData();
+    } else {
+      setLoading(false);
     }
-  }, [user, loadData]);
+  }, [user, section, loadData]);
 
   async function handleReview(id: string, decision: 'approved' | 'rejected') {
     setError(null);
@@ -209,11 +254,35 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
       const res = await api.managerIssueStudentResetCode(studentId);
       setIssuedResetCodes((prev) => ({
         ...prev,
-        [studentId]: { code: res.code, expiresAt: res.expiresAt },
+        [studentId]: { code: res.code, expiresAt: res.expiresAt, mode: 'issue_code' },
       }));
       setNotice(res.message);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể cấp mã đặt lại mật khẩu.');
+    }
+  }
+
+  async function handleConfirmForceResetPassword() {
+    if (!forceResetTarget || forceResetting) return;
+    setError(null);
+    setNotice(null);
+    setForceResetting(true);
+    try {
+      const res = await api.managerForceResetStudentPassword(forceResetTarget.id);
+      setIssuedResetCodes((prev) => ({
+        ...prev,
+        [forceResetTarget.id]: {
+          code: res.code,
+          expiresAt: res.expiresAt,
+          mode: 'force_reset',
+        },
+      }));
+      setNotice(res.message);
+      setForceResetTarget(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể đặt lại mật khẩu ngay.');
+    } finally {
+      setForceResetting(false);
     }
   }
 
@@ -222,13 +291,28 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
       ? 'Duyệt bài đăng'
       : section === 'students'
         ? 'Quản lý Sinh viên'
-        : 'Báo cáo & minh chứng';
+        : section === 'reports'
+          ? 'Báo cáo & minh chứng'
+          : section === 'listing-types'
+            ? 'Loại bài đăng'
+            : section === 'categories'
+              ? 'Danh mục đồ dùng'
+              : section === 'item-conditions'
+                ? 'Tình trạng món đồ'
+                : 'Khu vực giao nhận';
+
+  const activeAdvancedCount =
+    (studentClass !== 'all' ? 1 : 0) +
+    (studentMajor !== 'all' ? 1 : 0) +
+    (studentFrom ? 1 : 0) +
+    (studentTo ? 1 : 0) +
+    (studentSort !== 'newest' ? 1 : 0);
 
   return (
     <ManagementShell
       requiredRole="manager"
       portalTitle="Khu vực Quản lý"
-      navItems={MANAGER_NAV_ITEMS}
+      navGroups={MANAGER_NAV_GROUPS}
     >
       <h1 className="page-heading">{sectionHeading}</h1>
       <p className="page-sub">
@@ -262,6 +346,23 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
               updateStudentParams({ q: draftQuery.trim(), page: 1 });
             }}
           >
+            <div className="row" style={{ marginBottom: '0.6rem', gap: '0.45rem' }}>
+              {[
+                { key: 'all', label: `Tất cả (${studentStats.total})` },
+                { key: 'active', label: `Đang hoạt động (${studentStats.active})` },
+                { key: 'locked', label: `Bị khóa (${studentStats.locked})` },
+              ].map((pill) => (
+                <button
+                  key={pill.key}
+                  type="button"
+                  className={`btn btn-sm ${studentFilter === pill.key ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => updateStudentParams({ status: pill.key, page: 1 })}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+
             <div className="search-row">
               <input
                 type="search"
@@ -274,6 +375,14 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
               <button type="submit" className="btn btn-primary btn-sm">
                 <Search size={15} />
                 Tìm
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${showAdvancedFilters || activeAdvancedCount > 0 ? 'btn-primary' : 'btn-outline'}`}
+                onClick={() => setShowAdvancedFilters((v) => !v)}
+              >
+                <SlidersHorizontal size={14} />
+                Bộ lọc {activeAdvancedCount > 0 ? `(${activeAdvancedCount})` : ''}
               </button>
               {(studentQuery ||
                 studentFilter !== 'all' ||
@@ -295,66 +404,57 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
               )}
             </div>
 
-            <div className="filter-grid">
-              <select
-                className="select"
-                value={studentFilter}
-                onChange={(e) => updateStudentParams({ status: e.target.value, page: 1 })}
-                aria-label="Lọc theo trạng thái"
-              >
-                <option value="all">Tất cả trạng thái</option>
-                <option value="active">Đang hoạt động</option>
-                <option value="locked">Đang bị khóa</option>
-              </select>
+            {showAdvancedFilters && (
+              <div className="filter-grid" style={{ marginTop: '0.65rem' }}>
+                <select
+                  className="select"
+                  value={studentClass}
+                  onChange={(e) => updateStudentParams({ className: e.target.value, page: 1 })}
+                  aria-label="Lọc theo lớp"
+                >
+                  <option value="all">Tất cả lớp</option>
+                  <option value="__unset__">Chưa cập nhật</option>
+                  {studentFacets.classes.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
 
-              <select
-                className="select"
-                value={studentClass}
-                onChange={(e) => updateStudentParams({ className: e.target.value, page: 1 })}
-                aria-label="Lọc theo lớp"
-              >
-                <option value="all">Tất cả lớp</option>
-                <option value="__unset__">Chưa cập nhật</option>
-                {studentFacets.classes.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                <select
+                  className="select"
+                  value={studentMajor}
+                  onChange={(e) => updateStudentParams({ majorName: e.target.value, page: 1 })}
+                  aria-label="Lọc theo ngành/khoa"
+                >
+                  <option value="all">Tất cả ngành/khoa</option>
+                  <option value="__unset__">Chưa cập nhật</option>
+                  {studentFacets.majors.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
 
-              <select
-                className="select"
-                value={studentMajor}
-                onChange={(e) => updateStudentParams({ majorName: e.target.value, page: 1 })}
-                aria-label="Lọc theo ngành/khoa"
-              >
-                <option value="all">Tất cả ngành/khoa</option>
-                <option value="__unset__">Chưa cập nhật</option>
-                {studentFacets.majors.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
+                <input
+                  type="date"
+                  className="input"
+                  value={studentFrom}
+                  onChange={(e) => updateStudentParams({ from: e.target.value, page: 1 })}
+                  aria-label="Đăng ký từ ngày"
+                  title="Đăng ký từ ngày"
+                />
 
-              <input
-                type="date"
-                className="input"
-                value={studentFrom}
-                onChange={(e) => updateStudentParams({ from: e.target.value, page: 1 })}
-                aria-label="Đăng ký từ ngày"
-                title="Đăng ký từ ngày"
-              />
-
-              <input
-                type="date"
-                className="input"
-                value={studentTo}
-                onChange={(e) => updateStudentParams({ to: e.target.value, page: 1 })}
-                aria-label="Đăng ký đến ngày"
-                title="Đăng ký đến ngày"
-              />
-            </div>
+                <input
+                  type="date"
+                  className="input"
+                  value={studentTo}
+                  onChange={(e) => updateStudentParams({ to: e.target.value, page: 1 })}
+                  aria-label="Đăng ký đến ngày"
+                  title="Đăng ký đến ngày"
+                />
+              </div>
+            )}
 
             <div className="row-between" style={{ marginTop: '0.65rem' }}>
               <div className="form-hint">
@@ -454,13 +554,29 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
                       >
                         <KeyRound size={14} /> Cấp mã đặt lại mật khẩu
                       </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setForceResetTarget(st)}
+                      >
+                        <RotateCcw size={14} /> Đặt lại mật khẩu ngay
+                      </button>
                     </div>
 
                     {issuedResetCodes[st.id] && (
                       <div className="alert alert-info" style={{ marginTop: '0.65rem', marginBottom: 0 }}>
                         <div>
-                          <strong>Mã 6 số đặt lại mật khẩu</strong> (hiệu lực đến{' '}
-                          {formatDateTime(issuedResetCodes[st.id].expiresAt)}, dùng 1 lần):
+                          <strong>
+                            {issuedResetCodes[st.id].mode === 'force_reset'
+                              ? 'Đã đặt lại mật khẩu ngay & cấp mã 6 số mới'
+                              : 'Mã 6 số đặt lại mật khẩu'}
+                          </strong>{' '}
+                          (hiệu lực đến {formatDateTime(issuedResetCodes[st.id].expiresAt)}, dùng 1 lần):
+                        </div>
+                        <div className="form-hint" style={{ marginTop: 2 }}>
+                          {issuedResetCodes[st.id].mode === 'force_reset'
+                            ? 'Mật khẩu cũ đã mất hiệu lực và mọi thiết bị đã bị đăng xuất. Sinh viên dùng "Quên mật khẩu?" + mã này để đặt mật khẩu mới.'
+                            : 'Mật khẩu cũ và phiên hiện tại của sinh viên vẫn còn hiệu lực cho đến khi đổi mật khẩu thành công.'}
                         </div>
                         <div className="code-copy-box">
                           <strong style={{ fontSize: '1.15rem', letterSpacing: '0.15em' }}>
@@ -642,7 +758,7 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
             </div>
           )}
         </div>
-      ) : (
+      ) : section === 'reports' ? (
         <div>
           <div className="row" style={{ marginBottom: '0.85rem' }}>
             {(['all', 'pending', 'in_progress', 'resolved'] as const).map((st) => (
@@ -782,6 +898,73 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
               })}
             </div>
           )}
+        </div>
+      ) : (
+        <ListingConfigSection section={section} />
+      )}
+
+      {forceResetTarget && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="force-reset-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !forceResetting) {
+              setForceResetTarget(null);
+            }
+          }}
+        >
+          <div className="modal-card" style={{ maxWidth: 460 }}>
+            <div className="row-between" style={{ marginBottom: '0.65rem' }}>
+              <h2 id="force-reset-title" style={{ margin: 0, fontSize: '1.1rem', color: '#123a6d' }}>
+                Xác nhận đặt lại mật khẩu ngay
+              </h2>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                aria-label="Đóng hộp thoại"
+                disabled={forceResetting}
+                onClick={() => setForceResetTarget(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p style={{ marginTop: 0 }}>
+              Bạn sắp đặt lại mật khẩu ngay cho sinh viên{' '}
+              <strong>{forceResetTarget.fullName}</strong> (MSV:{' '}
+              <strong>{forceResetTarget.studentId}</strong>).
+            </p>
+            <div className="alert alert-warning" style={{ marginBottom: '0.9rem' }}>
+              <ul style={{ margin: 0, paddingLeft: '1.15rem' }}>
+                <li>Mật khẩu cũ của sinh viên sẽ mất hiệu lực ngay lập tức.</li>
+                <li>Sinh viên sẽ bị đăng xuất khỏi mọi thiết bị đang đăng nhập.</li>
+                <li>
+                  Hệ thống sẽ cấp một mã 6 chữ số (hiệu lực 10 phút) để sinh viên tự đặt mật khẩu
+                  mới qua mục <strong>Quên mật khẩu?</strong>.
+                </li>
+              </ul>
+            </div>
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={forceResetting}
+                onClick={() => setForceResetTarget(null)}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={forceResetting}
+                onClick={() => void handleConfirmForceResetPassword()}
+              >
+                <RotateCcw size={14} />{' '}
+                {forceResetting ? 'Đang xử lý...' : 'Xác nhận đặt lại ngay'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </ManagementShell>

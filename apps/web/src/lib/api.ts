@@ -401,6 +401,11 @@ export const api = {
       `/manager/students/${id}/reset-code`,
       { method: 'POST' }
     ),
+  managerForceResetStudentPassword: (id: string) =>
+    request<{ code: string; expiresAt: string; message: string }>(
+      `/manager/students/${id}/force-reset-password`,
+      { method: 'POST' }
+    ),
 
   adminGetOverview: (params: { range: string; from?: string; to?: string }) => {
     const qs = new URLSearchParams({ range: params.range });

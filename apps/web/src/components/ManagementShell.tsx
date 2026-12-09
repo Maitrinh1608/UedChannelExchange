@@ -9,10 +9,16 @@ export interface SidebarNavItem {
   icon: React.ReactNode;
 }
 
+export interface SidebarNavGroup {
+  title?: string;
+  items: SidebarNavItem[];
+}
+
 interface ManagementShellProps {
   requiredRole: 'admin' | 'manager';
   portalTitle: string;
-  navItems: SidebarNavItem[];
+  navItems?: SidebarNavItem[];
+  navGroups?: SidebarNavGroup[];
   children: React.ReactNode;
 }
 
@@ -20,6 +26,7 @@ export function ManagementShell({
   requiredRole,
   portalTitle,
   navItems,
+  navGroups,
   children,
 }: ManagementShellProps) {
   const { user, loading, logout, openAuthModal } = useAuth();
@@ -131,16 +138,21 @@ export function ManagementShell({
         </div>
 
         <nav className="mgmt-sidebar-nav">
-          {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              onClick={() => setDrawerOpen(false)}
-              className={({ isActive }) => `mgmt-nav-link${isActive ? ' active' : ''}`}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </NavLink>
+          {(navGroups || [{ items: navItems || [] }]).map((group, idx) => (
+            <div key={group.title || idx} className="mgmt-nav-group">
+              {group.title && <div className="mgmt-nav-group-title">{group.title}</div>}
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={() => setDrawerOpen(false)}
+                  className={({ isActive }) => `mgmt-nav-link${isActive ? ' active' : ''}`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
 

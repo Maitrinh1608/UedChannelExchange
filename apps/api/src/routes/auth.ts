@@ -179,7 +179,22 @@ authRoutes.post('/login', async (c) => {
       lock_reason: string | null;
     }>();
 
-  if (!userRow || !(await verifyPassword(password, userRow.password_hash))) {
+  if (!userRow) {
+    await recordFailedLogin(c, identifier);
+    return c.json({ error: 'Mã sinh viên / mã tài khoản hoặc mật khẩu không đúng.' }, 401);
+  }
+
+  if (userRow.password_hash === 'PASSWORD_RESET_REQUIRED') {
+    return c.json(
+      {
+        error:
+          'Mật khẩu của tài khoản này vừa được đặt lại bởi quản lý. Vui lòng dùng "Quên mật khẩu?" và mã 6 số để đặt mật khẩu mới trước khi đăng nhập.',
+      },
+      403
+    );
+  }
+
+  if (!(await verifyPassword(password, userRow.password_hash))) {
     await recordFailedLogin(c, identifier);
     return c.json({ error: 'Mã sinh viên / mã tài khoản hoặc mật khẩu không đúng.' }, 401);
   }

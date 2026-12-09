@@ -31,6 +31,10 @@ export default function App() {
           <Route path="/manager/listings" element={<ManagerPage section="listings" />} />
           <Route path="/manager/students" element={<ManagerPage section="students" />} />
           <Route path="/manager/reports" element={<ManagerPage section="reports" />} />
+          <Route path="/manager/listing-types" element={<ManagerPage section="listing-types" />} />
+          <Route path="/manager/categories" element={<ManagerPage section="categories" />} />
+          <Route path="/manager/item-conditions" element={<ManagerPage section="item-conditions" />} />
+          <Route path="/manager/pickup-areas" element={<ManagerPage section="pickup-areas" />} />
 
           {/* Giao diện công khai & Sinh viên */}
           <Route

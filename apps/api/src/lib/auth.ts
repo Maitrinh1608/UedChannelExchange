@@ -208,6 +208,17 @@ export const requireAdmin: MiddlewareHandler<AppContextEnv> = async (c, next) =>
   await next();
 };
 
+export const requireStaff: MiddlewareHandler<AppContextEnv> = async (c, next) => {
+  const user = c.get('user');
+  if (!user) {
+    return c.json({ error: 'Vui lòng đăng nhập để tiếp tục.' }, 401);
+  }
+  if (user.role !== 'admin' && user.role !== 'manager') {
+    return c.json({ error: 'Chỉ Admin hoặc Manager mới có quyền truy cập chức năng này.' }, 403);
+  }
+  await next();
+};
+
 function getRateLimitKey(c: Context<AppContextEnv>, studentId: string): string {
   const ip =
     c.req.header('cf-connecting-ip') ||

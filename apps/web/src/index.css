@@ -422,7 +422,23 @@ textarea {
   padding: 0.75rem 0.65rem;
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 0.75rem;
+  overflow-y: auto;
+}
+
+.mgmt-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.mgmt-nav-group-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.58);
+  padding: 0.2rem 0.8rem 0.15rem;
 }
 
 .mgmt-nav-link {
