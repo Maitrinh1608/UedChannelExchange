@@ -5,6 +5,7 @@ import { generateId } from '../../lib/crypto';
 import { forceResetStudentPassword, issueResetCodeForUser } from '../../lib/reset-code';
 import { normalizeVietnameseText } from '../../lib/card-matcher';
 import { moderationDecisionSchema, updateReportStatusSchema } from '../../lib/validation';
+import { enforceRateRules, RATE_LIMIT_POLICIES } from '../../lib/rate-limit';
 
 export const managerRoutes = new Hono<AppContextEnv>();
 
@@ -488,6 +489,21 @@ managerRoutes.patch('/students/:id/lock', async (c) => {
 managerRoutes.post('/students/:id/reset-code', async (c) => {
   const actor = c.get('user')!;
   const targetId = c.req.param('id');
+  const limited = await enforceRateRules(c, [
+    {
+      key: `limit:reset-issue:actor:${actor.id}`,
+      limit: RATE_LIMIT_POLICIES.RESET_ISSUE_ACTOR_HOURLY_MAX,
+      windowSeconds: 3600,
+      message: 'Bạn đã cấp quá nhiều mã đặt lại trong 1 giờ. Vui lòng thử lại sau.',
+    },
+    {
+      key: `limit:reset-issue:target:${targetId}`,
+      limit: RATE_LIMIT_POLICIES.RESET_ISSUE_TARGET_HOURLY_MAX,
+      windowSeconds: 3600,
+      message: 'Tài khoản này đã được cấp tối đa 5 mã đặt lại trong 1 giờ. Vui lòng thử lại sau.',
+    },
+  ]);
+  if (limited) return limited;
 
   const target = await c.env.DB.prepare('SELECT id, role FROM users WHERE id = ?')
     .bind(targetId)
@@ -511,6 +527,21 @@ managerRoutes.post('/students/:id/reset-code', async (c) => {
 managerRoutes.post('/students/:id/force-reset-password', async (c) => {
   const actor = c.get('user')!;
   const targetId = c.req.param('id');
+  const limited = await enforceRateRules(c, [
+    {
+      key: `limit:reset-issue:actor:${actor.id}`,
+      limit: RATE_LIMIT_POLICIES.RESET_ISSUE_ACTOR_HOURLY_MAX,
+      windowSeconds: 3600,
+      message: 'Bạn đã thực hiện quá nhiều thao tác đặt lại mật khẩu trong 1 giờ.',
+    },
+    {
+      key: `limit:reset-issue:target:${targetId}`,
+      limit: RATE_LIMIT_POLICIES.RESET_ISSUE_TARGET_HOURLY_MAX,
+      windowSeconds: 3600,
+      message: 'Tài khoản này đã được đặt lại tối đa 5 lần trong 1 giờ. Vui lòng thử lại sau.',
+    },
+  ]);
+  if (limited) return limited;
 
   const target = await c.env.DB.prepare('SELECT id, role, full_name FROM users WHERE id = ?')
     .bind(targetId)

@@ -44,6 +44,13 @@ export const ALLOWED_VIDEO_MIMES = new Set([
   'video/quicktime',
 ]);
 
+export const sendRegisterEmailCodeSchema = z.object({
+  studentId: z
+    .string()
+    .trim()
+    .regex(/^[0-9A-Za-z]{6,20}$/, 'Mã sinh viên gồm 6-20 ký tự chữ hoặc số, không có khoảng trắng'),
+});
+
 export const registerSchema = z
   .object({
     fullName: z.string().trim().min(2, 'Họ tên cần ít nhất 2 ký tự').max(80, 'Họ tên tối đa 80 ký tự'),
@@ -63,13 +70,33 @@ export const registerSchema = z
     email: z.string().trim().email('Email không hợp lệ').max(120).optional().or(z.literal('')),
     password: z.string().min(8, 'Mật khẩu cần ít nhất 8 ký tự').max(128, 'Mật khẩu quá dài'),
     confirmPassword: z.string(),
-    cardVerified: z.literal(true, {
-      errorMap: () => ({ message: 'Cần hoàn tất đối chiếu thẻ sinh viên trước khi đăng ký' }),
-    }),
+    verificationMethod: z.enum(['card', 'email']).optional().default('card'),
+    cardVerified: z.boolean().optional().default(false),
+    emailCode: z.string().trim().optional().or(z.literal('')),
   })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: 'Xác nhận mật khẩu không khớp',
-    path: ['confirmPassword'],
+  .superRefine((data, ctx) => {
+    if (data.password !== data.confirmPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['confirmPassword'],
+        message: 'Xác nhận mật khẩu không khớp',
+      });
+    }
+    if (data.verificationMethod === 'email') {
+      if (!/^\d{6}$/.test(data.emailCode || '')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['emailCode'],
+          message: 'Vui lòng nhập mã xác nhận gồm đúng 6 chữ số từ email trường',
+        });
+      }
+    } else if (data.cardVerified !== true) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['cardVerified'],
+        message: 'Cần hoàn tất đối chiếu thẻ sinh viên trước khi đăng ký',
+      });
+    }
   });
 
 export const updateProfileSchema = z.object({

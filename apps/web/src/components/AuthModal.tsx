@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Eye, EyeOff, KeyRound, X } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, KeyRound, Mail, ShieldCheck, X } from 'lucide-react';
 import { api, type User } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { CardVerifier } from './CardVerifier';
@@ -23,6 +23,8 @@ export function AuthModal() {
 
   const [view, setView] = useState<ModalView>(authModalTab);
   const [supportContact, setSupportContact] = useState('');
+  const [emailVerificationEnabled, setEmailVerificationEnabled] = useState(false);
+  const [emailDomain, setEmailDomain] = useState('ued.udn.vn');
 
   // Login form state
   const [loginIdentifier, setLoginIdentifier] = useState('');
@@ -47,6 +49,15 @@ export function AuthModal() {
   const [regSubmitting, setRegSubmitting] = useState(false);
   const [regError, setRegError] = useState<string | null>(null);
   const [verifiedBanner, setVerifiedBanner] = useState<string | null>(null);
+
+  // Dual verification state for registration
+  const [verificationMethod, setVerificationMethod] = useState<'card' | 'email'>('card');
+  const [emailOtpCode, setEmailOtpCode] = useState('');
+  const [sendingEmailOtp, setSendingEmailOtp] = useState(false);
+  const [emailJobId, setEmailJobId] = useState<string | null>(null);
+  const [emailJobStatus, setEmailJobStatus] = useState<string | null>(null);
+  const [emailJobMessage, setEmailJobMessage] = useState<string | null>(null);
+  const [emailCooldownSec, setEmailCooldownSec] = useState(0);
 
   // Forgot password state
   const [resetIdentifier, setResetIdentifier] = useState('');
@@ -106,15 +117,58 @@ export function AuthModal() {
     return () => window.cancelAnimationFrame(id);
   }, [authModalOpen, view]);
 
-  // Tải số hỗ trợ do Admin cấu hình khi mở màn Quên mật khẩu
+  // Tải cấu hình hỗ trợ và trạng thái xác nhận email trường khi mở modal
   useEffect(() => {
-    if (authModalOpen && view === 'forgot-verify') {
+    if (authModalOpen && (view === 'forgot-verify' || view === 'register')) {
       api
         .getConfig()
-        .then((res) => setSupportContact(res.supportContact || ''))
+        .then((res) => {
+          setSupportContact(res.supportContact || '');
+          setEmailVerificationEnabled(Boolean(res.emailVerificationEnabled));
+          if (res.emailDomain) setEmailDomain(res.emailDomain);
+        })
         .catch(() => undefined);
     }
   }, [authModalOpen, view]);
+
+  // Đếm ngược 60s giữa 2 lần gửi mã email trường
+  useEffect(() => {
+    if (emailCooldownSec <= 0) return;
+    const t = window.setTimeout(() => setEmailCooldownSec((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [emailCooldownSec]);
+
+  // Theo dõi trạng thái job gửi email từ hàng chờ nền
+  useEffect(() => {
+    if (
+      !authModalOpen ||
+      !emailJobId ||
+      (emailJobStatus !== 'queued' &&
+        emailJobStatus !== 'outbox' &&
+        emailJobStatus !== 'processing' &&
+        emailJobStatus !== 'retrying')
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.getRegisterEmailStatus(emailJobId);
+        if (!cancelled) {
+          setEmailJobStatus(res.status);
+          setEmailJobMessage(res.statusMessage);
+        }
+      } catch {
+        // Bỏ qua lỗi poll tạm thời
+      }
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [authModalOpen, emailJobId, emailJobStatus]);
 
   if (!authModalOpen) return null;
 
@@ -208,6 +262,7 @@ export function AuthModal() {
         email: email.trim() || undefined,
         password: regPassword,
         confirmPassword,
+        verificationMethod: 'card',
         cardVerified: true,
       });
       setUser(res.user);
@@ -217,6 +272,73 @@ export function AuthModal() {
       }, 650);
     } catch (err) {
       setRegError(err instanceof Error ? err.message : 'Đăng ký tài khoản thất bại.');
+      setVerifiedBanner(null);
+    } finally {
+      setRegSubmitting(false);
+    }
+  }
+
+  async function handleSendRegisterEmailCode() {
+    setRegError(null);
+    setVerifiedBanner(null);
+    const trimmedId = studentId.trim();
+    if (!/^[0-9A-Za-z]{6,20}$/.test(trimmedId)) {
+      setRegError('Vui lòng nhập mã sinh viên hợp lệ (6-20 ký tự chữ hoặc số, giữ số 0 đầu) trước khi gửi mã.');
+      return;
+    }
+
+    setSendingEmailOtp(true);
+    try {
+      const res = await api.sendRegisterEmailCode({ studentId: trimmedId });
+      setEmailJobId(res.jobId);
+      setEmailJobStatus(res.status);
+      setEmailJobMessage(res.statusMessage);
+      setEmailCooldownSec(60);
+    } catch (err) {
+      setRegError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể gửi mã qua email lúc này. Bạn hãy chọn Đối chiếu thẻ sinh viên.'
+      );
+    } finally {
+      setSendingEmailOtp(false);
+    }
+  }
+
+  async function handleEmailRegisterSubmit() {
+    setRegError(null);
+    const formErr = validateRegisterBeforeSubmit();
+    if (formErr) {
+      setRegError(formErr);
+      return;
+    }
+    if (!/^\d{6}$/.test(emailOtpCode.trim())) {
+      setRegError('Vui lòng nhập đủ mã xác nhận gồm 6 chữ số từ hộp thư trường.');
+      return;
+    }
+
+    setRegSubmitting(true);
+    try {
+      const res = await api.register({
+        fullName: fullName.trim(),
+        studentId: studentId.trim(),
+        className: className.trim() || undefined,
+        majorName: majorName.trim() || undefined,
+        phone: phone.trim() || undefined,
+        hasZalo,
+        email: email.trim() || undefined,
+        password: regPassword,
+        confirmPassword,
+        verificationMethod: 'email',
+        emailCode: emailOtpCode.trim(),
+      });
+      setUser(res.user);
+      setVerifiedBanner('Đã xác nhận email trường – Đang hoàn tất...');
+      window.setTimeout(() => {
+        finishAuthenticatedFlow(res.user);
+      }, 650);
+    } catch (err) {
+      setRegError(err instanceof Error ? err.message : 'Xác nhận email và đăng ký thất bại.');
       setVerifiedBanner(null);
     } finally {
       setRegSubmitting(false);
@@ -588,11 +710,158 @@ export function AuthModal() {
               </div>
             </div>
 
-            <CardVerifier
-              studentId={studentId}
-              onVerified={handleCardVerified}
-              disabled={regSubmitting}
-            />
+            <div className="card-cream" style={{ marginTop: '0.5rem' }}>
+              <div style={{ fontWeight: 700, color: '#123a6d', marginBottom: '0.45rem' }}>
+                Bước 2: Chọn 1 trong 2 cách xác nhận sinh viên UED
+              </div>
+              <div className="row" style={{ marginBottom: '0.75rem', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${verificationMethod === 'email' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => {
+                    setVerificationMethod('email');
+                    setRegError(null);
+                  }}
+                >
+                  <Mail size={15} /> Nhận mã qua email trường
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${verificationMethod === 'card' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => {
+                    setVerificationMethod('card');
+                    setRegError(null);
+                  }}
+                >
+                  <ShieldCheck size={15} /> Đối chiếu thẻ sinh viên
+                </button>
+              </div>
+
+              {verificationMethod === 'email' ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" htmlFor="modal-reg-derived-email">
+                      Email trường được suy ra (chỉ đọc)
+                    </label>
+                    <input
+                      id="modal-reg-derived-email"
+                      type="text"
+                      className="input"
+                      readOnly
+                      value={`${studentId.trim() || '<ma-sinh-vien>'}@${emailDomain}`}
+                    />
+                    <div className="form-hint">
+                      Hệ thống chỉ gửi mã tới đúng địa chỉ <strong>@ued.udn.vn</strong> khớp với
+                      mã sinh viên bạn đã nhập.
+                    </div>
+                  </div>
+
+                  {!emailVerificationEnabled ? (
+                    <div className="alert alert-warning" style={{ marginBottom: 0 }}>
+                      <div>
+                        Luồng gửi mã qua email trường hiện đang tạm tắt trên hệ thống (chưa cấu
+                        hình dịch vụ gửi mail / tên miền xác minh). Vui lòng dùng{' '}
+                        <strong>Đối chiếu thẻ sinh viên</strong> để hoàn tất đăng ký.
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        style={{ marginTop: '0.5rem' }}
+                        onClick={() => {
+                          setVerificationMethod('card');
+                          setRegError(null);
+                        }}
+                      >
+                        Chuyển sang Đối chiếu thẻ sinh viên
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="row" style={{ gap: '0.5rem', alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          disabled={sendingEmailOtp || emailCooldownSec > 0 || regSubmitting}
+                          onClick={handleSendRegisterEmailCode}
+                        >
+                          <Mail size={15} />{' '}
+                          {sendingEmailOtp
+                            ? 'Đang gửi yêu cầu...'
+                            : emailCooldownSec > 0
+                              ? `Gửi lại mã (${emailCooldownSec}s)`
+                              : 'Gửi mã'}
+                        </button>
+                        <span className="form-hint">Hiệu lực 10 phút • Tối đa 3 lượt/giờ</span>
+                      </div>
+
+                      {emailJobMessage && (
+                        <div
+                          className={`alert ${
+                            emailJobStatus === 'failed'
+                              ? 'alert-error'
+                              : emailJobStatus === 'accepted'
+                                ? 'alert-success'
+                                : 'alert-info'
+                          }`}
+                          style={{ marginBottom: 0 }}
+                        >
+                          <div>
+                            <strong>Trạng thái gửi email:</strong> {emailJobMessage}
+                          </div>
+                          {emailJobStatus === 'failed' && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ marginTop: '0.45rem' }}
+                              onClick={() => {
+                                setVerificationMethod('card');
+                                setRegError(null);
+                              }}
+                            >
+                              Chuyển sang Đối chiếu thẻ sinh viên
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label" htmlFor="modal-reg-email-otp">
+                          Mã xác nhận 6 chữ số từ hộp thư trường *
+                        </label>
+                        <input
+                          id="modal-reg-email-otp"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          className="input"
+                          placeholder="Nhập đủ 6 chữ số (giữ số 0 đầu)"
+                          value={emailOtpCode}
+                          onChange={(e) => setEmailOtpCode(e.target.value)}
+                          disabled={regSubmitting}
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={regSubmitting}
+                        onClick={handleEmailRegisterSubmit}
+                      >
+                        {regSubmitting
+                          ? 'Đang xác nhận và tạo tài khoản...'
+                          : 'Xác nhận mã & Hoàn tất đăng ký'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <CardVerifier
+                  studentId={studentId}
+                  onVerified={handleCardVerified}
+                  disabled={regSubmitting}
+                />
+              )}
+            </div>
           </form>
         ) : view === 'forgot-verify' ? (
           <form onSubmit={handleVerifyResetCode}>

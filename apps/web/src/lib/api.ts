@@ -23,6 +23,8 @@ export interface User {
   role: 'student' | 'manager' | 'admin';
   cardVerified: boolean;
   cardVerifiedAt: string | null;
+  emailVerified?: boolean;
+  emailVerifiedAt?: string | null;
 }
 
 export interface Category {
@@ -207,6 +209,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getMe: () => request<{ user: User | null }>('/auth/me'),
+  sendRegisterEmailCode: (payload: { studentId: string }) =>
+    request<{
+      jobId: string | null;
+      schoolEmail: string;
+      status: string;
+      statusMessage: string;
+      expiresInMinutes: number;
+    }>('/auth/register/email-code', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getRegisterEmailStatus: (jobId: string) =>
+    request<{
+      jobId: string;
+      status: string;
+      statusMessage: string;
+      updatedAt: string;
+    }>(`/auth/register/email-status/${jobId}`),
   register: (payload: {
     fullName: string;
     studentId: string;
@@ -217,7 +237,9 @@ export const api = {
     email?: string;
     password: string;
     confirmPassword: string;
-    cardVerified: true;
+    verificationMethod?: 'card' | 'email';
+    cardVerified?: boolean;
+    emailCode?: string;
   }) =>
     request<{ message: string; user: User }>('/auth/register', {
       method: 'POST',
@@ -274,6 +296,8 @@ export const api = {
       itemConditions: ItemConditionConfig[];
       pickupAreas: PickupAreaConfig[];
       supportContact: string;
+      emailVerificationEnabled?: boolean;
+      emailDomain?: string;
     }>('/config'),
 
   getListings: (params: Record<string, string>) => {

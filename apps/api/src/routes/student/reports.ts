@@ -3,6 +3,7 @@ import type { AppContextEnv } from '../../types';
 import { requireAuth, requireStudent } from '../../lib/auth';
 import { generateId } from '../../lib/crypto';
 import { createReportSchema } from '../../lib/validation';
+import { enforceRateRules, RATE_LIMIT_POLICIES } from '../../lib/rate-limit';
 
 export const reportRoutes = new Hono<AppContextEnv>();
 
@@ -10,6 +11,16 @@ reportRoutes.use('*', requireAuth);
 
 reportRoutes.post('/', requireStudent, async (c) => {
   const user = c.get('user')!;
+  const limited = await enforceRateRules(c, [
+    {
+      key: `limit:report:create:${user.id}`,
+      limit: RATE_LIMIT_POLICIES.REPORT_CREATE_HOURLY_MAX,
+      windowSeconds: 3600,
+      message: 'Bạn đã gửi tối đa 5 báo cáo trong 1 giờ. Vui lòng thử lại sau.',
+    },
+  ]);
+  if (limited) return limited;
+
   const body = await c.req.json().catch(() => null);
   const parsed = createReportSchema.safeParse(body);
 

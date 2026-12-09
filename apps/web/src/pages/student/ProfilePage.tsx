@@ -165,6 +165,16 @@ export function ProfilePage() {
               Mã sinh viên (riêng tư): <strong>{user.studentId}</strong> • Vai trò:{' '}
               {user.role === 'manager' ? 'Manager' : 'Sinh viên UED'}
             </div>
+            {user.role === 'student' && (
+              <div className="row" style={{ marginBottom: '0.55rem', gap: '0.4rem' }}>
+                {user.emailVerified && (
+                  <span className="badge badge-approved">Đã xác nhận email trường</span>
+                )}
+                {user.cardVerified && (
+                  <span className="badge badge-wanted">Đã đối chiếu thông tin thẻ</span>
+                )}
+              </div>
+            )}
             <label className="btn btn-outline btn-sm" style={{ width: 'fit-content' }}>
               <Camera size={15} />
               <span>{uploadingAvatar ? 'Đang tải ảnh...' : 'Tải ảnh đại diện'}</span>

@@ -123,3 +123,13 @@ Dự án **Supabase Free** có thể bị tự động tạm dừng (*paused*) s
 1. Cloudflare D1 vẫn lưu tài khoản, bài đăng, chat và báo cáo nên đăng nhập và nhắn tin vẫn hoạt động.
 2. Trước buổi demo, vào [Supabase Dashboard](https://supabase.com/dashboard) — nếu thấy trạng thái **Paused**, nhấn **Restore project** và chờ 1–2 phút.
 3. Mở `/api/health` trên Worker để xác nhận `"storageMode": "supabase"`.
+
+## 6. Upstash Redis Free, hàng chờ gửi email OTP và Rate Limit
+
+- **Hàng chờ & Outbox**: Mã xác nhận đăng ký email trường (`<mã sinh viên>@ued.udn.vn`) được lưu vào bảng D1 `background_jobs` (mã hóa AES-GCM bằng `QUEUE_ENCRYPTION_KEY`) và đẩy vào hàng chờ Upstash Redis (`LPUSH`). Consumer chạy qua Cloudflare Cron Trigger (`* * * * *`) và `executionCtx.waitUntil`, dùng khóa phân tán Redis + kiểm tra `revoked_at` / `expires_at` trước khi gửi.
+- **Khóa bí mật Cloudflare Secrets cần thiết khi bật email trường**:
+  - `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN` (Upstash Redis Free)
+  - `RESEND_API_KEY` & `EMAIL_FROM` (đã xác minh tên miền gửi trên Resend Free)
+  - `REGISTRATION_OTP_SECRET`, `QUEUE_ENCRYPTION_KEY`, `RESET_CODE_SECRET`, `CRON_SECRET`
+- **Bật / tắt xác nhận email trường**: đặt biến `EMAIL_VERIFICATION_ENABLED = "true"` (hoặc `"false"` để tắt) trong `wrangler.toml` / Secrets. Chỉ bật `"true"` sau khi đã xác minh miền gửi và gửi thử thành công; khi tắt, luồng **Đối chiếu thẻ sinh viên (OCR trên trình duyệt)** vẫn hoạt động độc lập.
+- **Rate limit & bảo mật**: áp dụng bộ đếm nguyên tử có TTL trên Redis (dự phòng bằng bảng `rate_limits` trên D1 khi Redis gián đoạn), trả HTTP `429` kèm `Retry-After`. Kiểm tra CSRF/Origin cho các API ghi và cấu hình CSP trong `apps/web/public/_headers` tương thích với PDF.js và Tesseract.js.

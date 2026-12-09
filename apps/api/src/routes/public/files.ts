@@ -15,11 +15,22 @@ import {
   uploadObject,
   type StoragePurpose,
 } from '../../lib/storage';
+import { enforceRateRules, RATE_LIMIT_POLICIES } from '../../lib/rate-limit';
 
 export const fileRoutes = new Hono<AppContextEnv>();
 
 fileRoutes.post('/upload', requireAuth, async (c) => {
   const user = c.get('user')!;
+  const limited = await enforceRateRules(c, [
+    {
+      key: `limit:upload:${user.id}`,
+      limit: RATE_LIMIT_POLICIES.FILE_UPLOAD_HOURLY_MAX,
+      windowSeconds: 3600,
+      message: 'Bạn đã tải lên quá nhiều tệp trong 1 giờ (tối đa 20 tệp/giờ). Vui lòng thử lại sau.',
+    },
+  ]);
+  if (limited) return limited;
+
   const formData = await c.req.formData().catch(() => null);
   if (!formData) {
     return c.json({ error: 'Yêu cầu tải tệp không hợp lệ.' }, 400);

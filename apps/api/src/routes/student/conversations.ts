@@ -3,6 +3,7 @@ import type { AppContextEnv } from '../../types';
 import { requireAuth, requireStudent } from '../../lib/auth';
 import { generateId } from '../../lib/crypto';
 import { createConversationSchema, sendMessageSchema } from '../../lib/validation';
+import { enforceRateRules, RATE_LIMIT_POLICIES } from '../../lib/rate-limit';
 
 export const conversationRoutes = new Hono<AppContextEnv>();
 
@@ -10,6 +11,16 @@ conversationRoutes.use('*', requireAuth);
 
 conversationRoutes.post('/', requireStudent, async (c) => {
   const user = c.get('user')!;
+  const limited = await enforceRateRules(c, [
+    {
+      key: `limit:conv:create:${user.id}`,
+      limit: RATE_LIMIT_POLICIES.CONVERSATION_CREATE_HOURLY_MAX,
+      windowSeconds: 3600,
+      message: 'Bạn đã tạo quá nhiều cuộc trò chuyện trong giờ qua. Vui lòng thử lại sau.',
+    },
+  ]);
+  if (limited) return limited;
+
   const body = await c.req.json().catch(() => null);
   const parsed = createConversationSchema.safeParse(body);
   if (!parsed.success) {
@@ -198,6 +209,16 @@ conversationRoutes.get('/:id/messages', async (c) => {
 
 conversationRoutes.post('/:id/messages', async (c) => {
   const user = c.get('user')!;
+  const limited = await enforceRateRules(c, [
+    {
+      key: `limit:chat:msg:${user.id}`,
+      limit: RATE_LIMIT_POLICIES.CHAT_MESSAGE_MINUTE_MAX,
+      windowSeconds: 60,
+      message: 'Bạn đang gửi tin nhắn quá nhanh (tối đa 30 tin/phút). Vui lòng chậm lại một chút.',
+    },
+  ]);
+  if (limited) return limited;
+
   const id = c.req.param('id');
 
   const conv = await c.env.DB.prepare(

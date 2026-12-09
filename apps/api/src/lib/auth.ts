@@ -2,13 +2,18 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppContextEnv, AuthUser } from '../types';
 import { generateId, generateSessionToken, sha256Hex } from './crypto';
+import {
+  atomicClearLimit,
+  atomicGetLimit,
+  atomicIncrLimit,
+  getClientIp,
+  RATE_LIMIT_POLICIES,
+} from './rate-limit';
 
 export const SESSION_COOKIE_NAME = 'ued_session';
 export const STUDENT_SESSION_TTL_SECONDS = 60 * 60 * 24 * 14; // 14 ngày
 export const STAFF_IDLE_TTL_MS = 30 * 60 * 1000; // 30 phút không hoạt động
 export const STAFF_MAX_TTL_MS = 8 * 60 * 60 * 1000; // Tối đa 8 giờ
-const LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15 phút
-const LOGIN_MAX_ATTEMPTS = 7;
 
 function isHttpsRequest(c: Context<AppContextEnv>): boolean {
   const url = new URL(c.req.url);
@@ -94,7 +99,8 @@ export const attachAuthMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
       `SELECT s.id AS session_id, s.expires_at AS session_expires_at,
               s.last_active_at AS session_last_active_at, s.created_at AS session_created_at,
               u.id, u.student_id, u.username, u.full_name, u.class_name, u.major_name,
-              u.phone, u.has_zalo, u.email, u.avatar_attachment_id, u.role, u.card_verified, u.card_verified_at,
+              u.phone, u.has_zalo, u.email, u.avatar_attachment_id, u.role,
+              u.card_verified, u.card_verified_at, u.email_verified, u.email_verified_at,
               u.is_locked
        FROM sessions s
        JOIN users u ON u.id = s.user_id
@@ -119,6 +125,8 @@ export const attachAuthMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
         role: 'student' | 'manager' | 'admin';
         card_verified: number;
         card_verified_at: string | null;
+        email_verified: number;
+        email_verified_at: string | null;
         is_locked: number;
       }>();
 
@@ -151,6 +159,8 @@ export const attachAuthMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
           role: row.role,
           cardVerified: row.card_verified === 1,
           cardVerifiedAt: row.card_verified_at,
+          emailVerified: row.email_verified === 1,
+          emailVerifiedAt: row.email_verified_at,
         };
         c.set('user', user);
         c.set('sessionId', row.session_id);
@@ -219,84 +229,45 @@ export const requireStaff: MiddlewareHandler<AppContextEnv> = async (c, next) =>
   await next();
 };
 
-function getRateLimitKey(c: Context<AppContextEnv>, studentId: string): string {
-  const ip =
-    c.req.header('cf-connecting-ip') ||
-    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
-    'local';
-  return `login:${ip}:${studentId.trim()}`;
+function getLoginIdKey(identifier: string): string {
+  return `limit:login:id:${identifier.trim().toLowerCase()}`;
+}
+
+function getLoginIpKey(c: Context<AppContextEnv>): string {
+  return `limit:login:ip:${getClientIp(c)}`;
 }
 
 export async function checkLoginRateLimit(
   c: Context<AppContextEnv>,
-  studentId: string
+  identifier: string
 ): Promise<{ blocked: boolean; retryAfterSeconds?: number }> {
-  const key = getRateLimitKey(c, studentId);
-  const now = Date.now();
+  const [idState, ipState] = await Promise.all([
+    atomicGetLimit(c.env, getLoginIdKey(identifier)),
+    atomicGetLimit(c.env, getLoginIpKey(c)),
+  ]);
 
-  const row = await c.env.DB.prepare(
-    'SELECT attempts, window_start, locked_until FROM login_attempts WHERE key = ?'
-  )
-    .bind(key)
-    .first<{ attempts: number; window_start: string; locked_until: string | null }>();
-
-  if (!row) return { blocked: false };
-
-  if (row.locked_until) {
-    const lockedUntilMs = Date.parse(row.locked_until);
-    if (lockedUntilMs > now) {
-      return {
-        blocked: true,
-        retryAfterSeconds: Math.ceil((lockedUntilMs - now) / 1000),
-      };
-    }
+  if (idState.count >= RATE_LIMIT_POLICIES.LOGIN_ID_MAX) {
+    return { blocked: true, retryAfterSeconds: idState.ttlSeconds || RATE_LIMIT_POLICIES.LOGIN_ID_WINDOW_SEC };
   }
-
+  if (ipState.count >= RATE_LIMIT_POLICIES.LOGIN_IP_MAX) {
+    return { blocked: true, retryAfterSeconds: ipState.ttlSeconds || RATE_LIMIT_POLICIES.LOGIN_IP_WINDOW_SEC };
+  }
   return { blocked: false };
 }
 
 export async function recordFailedLogin(
   c: Context<AppContextEnv>,
-  studentId: string
+  identifier: string
 ): Promise<void> {
-  const key = getRateLimitKey(c, studentId);
-  const now = Date.now();
-  const nowIso = new Date(now).toISOString();
-
-  const row = await c.env.DB.prepare(
-    'SELECT attempts, window_start FROM login_attempts WHERE key = ?'
-  )
-    .bind(key)
-    .first<{ attempts: number; window_start: string }>();
-
-  if (!row || now - Date.parse(row.window_start) > LOGIN_WINDOW_MS) {
-    await c.env.DB.prepare(
-      `INSERT INTO login_attempts (key, attempts, window_start, locked_until)
-       VALUES (?, 1, ?, NULL)
-       ON CONFLICT(key) DO UPDATE SET attempts = 1, window_start = excluded.window_start, locked_until = NULL`
-    )
-      .bind(key, nowIso)
-      .run();
-    return;
-  }
-
-  const nextAttempts = row.attempts + 1;
-  const lockedUntil =
-    nextAttempts >= LOGIN_MAX_ATTEMPTS
-      ? new Date(now + LOGIN_WINDOW_MS).toISOString()
-      : null;
-
-  await c.env.DB.prepare(
-    'UPDATE login_attempts SET attempts = ?, locked_until = ? WHERE key = ?'
-  )
-    .bind(nextAttempts, lockedUntil, key)
-    .run();
+  await Promise.all([
+    atomicIncrLimit(c.env, getLoginIdKey(identifier), RATE_LIMIT_POLICIES.LOGIN_ID_WINDOW_SEC),
+    atomicIncrLimit(c.env, getLoginIpKey(c), RATE_LIMIT_POLICIES.LOGIN_IP_WINDOW_SEC),
+  ]);
 }
 
 export async function clearFailedLogins(
   c: Context<AppContextEnv>,
-  studentId: string
+  identifier: string
 ): Promise<void> {
-  const key = getRateLimitKey(c, studentId);
-  await c.env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(key).run();
+  await atomicClearLimit(c.env, getLoginIdKey(identifier));
 }

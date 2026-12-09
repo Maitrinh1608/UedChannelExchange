@@ -10,6 +10,17 @@ export interface Env {
   SUPABASE_EVIDENCE_BUCKET?: string;
   LOCAL_STORAGE_FALLBACK?: string;
   RESET_CODE_SECRET?: string;
+  REGISTRATION_OTP_SECRET?: string;
+  QUEUE_ENCRYPTION_KEY?: string;
+  UPSTASH_REDIS_REST_URL?: string;
+  UPSTASH_REDIS_REST_TOKEN?: string;
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
+  EMAIL_DOMAIN?: string;
+  EMAIL_VERIFICATION_ENABLED?: string;
+  EMAIL_DAILY_QUOTA?: string;
+  ALLOWED_ORIGINS?: string;
+  CRON_SECRET?: string;
 }
 
 export interface AuthUser {
@@ -27,6 +38,8 @@ export interface AuthUser {
   role: 'student' | 'manager' | 'admin';
   cardVerified: boolean;
   cardVerifiedAt: string | null;
+  emailVerified: boolean;
+  emailVerifiedAt: string | null;
 }
 
 export interface AppVariables {

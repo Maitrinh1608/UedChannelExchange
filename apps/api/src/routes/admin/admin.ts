@@ -5,6 +5,7 @@ import { requireAdmin, requireStaff } from '../../lib/auth';
 import { generateId, hashPassword } from '../../lib/crypto';
 import { normalizeVietnameseText } from '../../lib/card-matcher';
 import { issueResetCodeForUser } from '../../lib/reset-code';
+import { enforceRateRules, RATE_LIMIT_POLICIES } from '../../lib/rate-limit';
 
 export const adminRoutes = new Hono<AppContextEnv>();
 
@@ -892,6 +893,21 @@ adminRoutes.patch('/managers/:id/lock', async (c) => {
 adminRoutes.post('/managers/:id/reset-code', async (c) => {
   const admin = c.get('user')!;
   const targetId = c.req.param('id');
+  const limited = await enforceRateRules(c, [
+    {
+      key: `limit:reset-issue:actor:${admin.id}`,
+      limit: RATE_LIMIT_POLICIES.RESET_ISSUE_ACTOR_HOURLY_MAX,
+      windowSeconds: 3600,
+      message: 'Bạn đã cấp quá nhiều mã đặt lại trong 1 giờ. Vui lòng thử lại sau.',
+    },
+    {
+      key: `limit:reset-issue:target:${targetId}`,
+      limit: RATE_LIMIT_POLICIES.RESET_ISSUE_TARGET_HOURLY_MAX,
+      windowSeconds: 3600,
+      message: 'Tài khoản Manager này đã được cấp tối đa 5 mã đặt lại trong 1 giờ.',
+    },
+  ]);
+  if (limited) return limited;
 
   const target = await c.env.DB.prepare('SELECT id, role FROM users WHERE id = ?')
     .bind(targetId)

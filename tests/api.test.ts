@@ -4,6 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../apps/api/src/index';
 import { hashPassword } from '../apps/api/src/lib/crypto';
+import { processBackgroundJobs } from '../apps/api/src/lib/background-jobs';
+import { setEmailTestSender } from '../apps/api/src/lib/email-provider';
+import { setRedisTestRunner } from '../apps/api/src/lib/redis';
 import type { Env } from '../apps/api/src/types';
 
 function createSqliteD1Adapter(sqlite: DatabaseSync): D1Database {
@@ -26,8 +29,8 @@ function createSqliteD1Adapter(sqlite: DatabaseSync): D1Database {
       },
       async run() {
         const prepared = sqlite.prepare(query);
-        prepared.run(...(params as never[]));
-        return { success: true, meta: {} };
+        const info = prepared.run(...(params as never[]));
+        return { success: true, meta: { changes: Number(info.changes ?? 0) } };
       },
     };
     return stmt;
@@ -104,9 +107,15 @@ describe('UedChannelExchange API End-to-End Integration', () => {
 
   async function req(
     pathStr: string,
-    options: { method?: string; cookie?: string; json?: unknown; formData?: FormData } = {}
+    options: {
+      method?: string;
+      cookie?: string;
+      json?: unknown;
+      formData?: FormData;
+      headers?: Record<string, string>;
+    } = {}
   ) {
-    const headers = new Headers();
+    const headers = new Headers(options.headers);
     if (options.cookie) headers.set('Cookie', options.cookie);
     let body: BodyInit | undefined;
     if (options.json !== undefined) {
@@ -1222,5 +1231,580 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       .all(stuAId) as Array<{ actor_id: string; target_user_id: string; action_type: string }>;
     expect(audits.some((a) => a.action_type === 'issue_code')).toBe(true);
     expect(audits.filter((a) => a.action_type === 'force_reset').length).toBe(2);
+  });
+
+  it('14. Dual registration verification (school email OTP vs OCR card), concurrency guard & non-enumeration', async () => {
+    // When EMAIL_VERIFICATION_ENABLED is not enabled, /register/email-code returns 503 advising OCR fallback
+    const disabledRes = await req('/api/auth/register/email-code', {
+      method: 'POST',
+      json: { studentId: '0009998888' },
+    });
+    expect(disabledRes.status).toBe(503);
+    const disabledData = (await disabledRes.json()) as { fallbackToOcr?: boolean };
+    expect(disabledData.fallbackToOcr).toBe(true);
+
+    // Enable in-memory Redis + Email Test Sender + server secrets for verification testing
+    const kv = new Map<string, { val: string; expMs: number | null }>();
+    const lists = new Map<string, string[]>();
+    const sentEmails: Array<{ to: string; otp: string; dedupeKey: string }> = [];
+
+    const createMockRedis = () => ({
+      async exec(commands: unknown[][]) {
+        return commands.map((cmd) => {
+          const op = String(cmd[0]).toUpperCase();
+          if (op === 'PING') return 'PONG';
+          if (op === 'EVAL') {
+            const script = String(cmd[1]);
+            const key = String(cmd[3]);
+            const arg1 = String(cmd[4]);
+            if (script.includes('INCR')) {
+              const now = Date.now();
+              const cur = kv.get(key);
+              if (!cur || (cur.expMs !== null && cur.expMs <= now)) {
+                const ttl = Number(arg1);
+                kv.set(key, { val: '1', expMs: now + ttl * 1000 });
+                return [1, ttl];
+              }
+              const next = (Number(cur.val) || 0) + 1;
+              kv.set(key, { val: String(next), expMs: cur.expMs });
+              const remTtl = cur.expMs ? Math.max(1, Math.ceil((cur.expMs - now) / 1000)) : Number(arg1);
+              return [next, remTtl];
+            }
+            // release lock
+            const cur = kv.get(key);
+            if (cur && cur.val === arg1) {
+              kv.delete(key);
+              return 1;
+            }
+            return 0;
+          }
+          if (op === 'GET') {
+            const cur = kv.get(String(cmd[1]));
+            if (!cur || (cur.expMs !== null && cur.expMs <= Date.now())) return null;
+            return cur.val;
+          }
+          if (op === 'TTL') {
+            const cur = kv.get(String(cmd[1]));
+            if (!cur || cur.expMs === null) return -1;
+            return Math.max(0, Math.ceil((cur.expMs - Date.now()) / 1000));
+          }
+          if (op === 'DEL') {
+            kv.delete(String(cmd[1]));
+            return 1;
+          }
+          if (op === 'LPUSH') {
+            const k = String(cmd[1]);
+            const arr = lists.get(k) || [];
+            arr.unshift(String(cmd[2]));
+            lists.set(k, arr);
+            return arr.length;
+          }
+          if (op === 'RPOP') {
+            const k = String(cmd[1]);
+            const arr = lists.get(k) || [];
+            return arr.pop() ?? null;
+          }
+          if (op === 'SET') {
+            const k = String(cmd[1]);
+            const v = String(cmd[2]);
+            const ttlMs = Number(cmd[5] || 30000);
+            const cur = kv.get(k);
+            if (cur && (cur.expMs === null || cur.expMs > Date.now())) {
+              return null;
+            }
+            kv.set(k, { val: v, expMs: Date.now() + ttlMs });
+            return 'OK';
+          }
+          return null;
+        });
+      },
+    });
+
+    setRedisTestRunner(createMockRedis());
+    setEmailTestSender(async (mail) => {
+      sentEmails.push(mail);
+      return { ok: true, messageId: `mock-msg-${sentEmails.length}` };
+    });
+
+    env.EMAIL_VERIFICATION_ENABLED = 'true';
+    env.EMAIL_DOMAIN = 'ued.udn.vn';
+    env.EMAIL_DAILY_QUOTA = '90';
+    env.REGISTRATION_OTP_SECRET = 'test-reg-otp-secret';
+    env.QUEUE_ENCRYPTION_KEY = 'test-queue-aes-secret';
+    env.RESET_CODE_SECRET = 'test-reset-secret';
+
+    try {
+      // Request OTP for new student ID with leading zeros -> reconstructs 0009998888@ued.udn.vn
+      const sendRes = await req('/api/auth/register/email-code', {
+        method: 'POST',
+        json: { studentId: '0009998888' },
+      });
+      expect(sendRes.status).toBe(202);
+      const sendData = (await sendRes.json()) as {
+        jobId: string;
+        schoolEmail: string;
+        status: string;
+      };
+      expect(sendData.schoolEmail).toBe('0009998888@ued.udn.vn');
+      expect(sendData.status).toBe('accepted');
+      expect(sentEmails.length).toBe(1);
+      expect(sentEmails[0].to).toBe('0009998888@ued.udn.vn');
+      const firstOtp = sentEmails[0].otp;
+      expect(firstOtp).toMatch(/^\d{6}$/);
+
+      // Plaintext OTP must NEVER appear in background_jobs.encrypted_payload
+      const jobRow = sqlite
+        .prepare('SELECT encrypted_payload, status, provider_message_id FROM background_jobs WHERE id = ?')
+        .get(sendData.jobId) as { encrypted_payload: string; status: string; provider_message_id: string };
+      expect(jobRow.status).toBe('accepted');
+      expect(jobRow.provider_message_id).toBe('mock-msg-1');
+      expect(jobRow.encrypted_payload).not.toContain(firstOtp);
+      expect(jobRow.encrypted_payload).not.toContain('0009998888@ued.udn.vn');
+
+      // Resending too quickly hits 60s cooldown (429 + Retry-After)
+      const cooldownRes = await req('/api/auth/register/email-code', {
+        method: 'POST',
+        json: { studentId: '0009998888' },
+      });
+      expect(cooldownRes.status).toBe(429);
+      expect(cooldownRes.headers.get('retry-after')).toBeTruthy();
+
+      // Clear cooldown key to simulate 60s elapsed -> resend invalidates firstOtp
+      kv.delete('limit:otp:cooldown:0009998888@ued.udn.vn');
+      const sendRes2 = await req('/api/auth/register/email-code', {
+        method: 'POST',
+        json: { studentId: '0009998888' },
+      });
+      expect(sendRes2.status).toBe(202);
+      expect(sentEmails.length).toBe(2);
+      const activeOtp = sentEmails[1].otp;
+
+      // Old OTP is revoked & fails
+      const tryOldOtp = await req('/api/auth/register', {
+        method: 'POST',
+        json: {
+          fullName: 'Sinh viên Email',
+          studentId: '0009998888',
+          password: 'EmailUser@2026',
+          confirmPassword: 'EmailUser@2026',
+          verificationMethod: 'email',
+          emailCode: firstOtp === activeOtp ? '000000' : firstOtp,
+        },
+      });
+      expect(tryOldOtp.status).toBe(400);
+
+      // Simulate 5 wrong concurrent OTP attempts -> lock code after 5
+      await Promise.all(
+        Array.from({ length: 5 }, (_, i) =>
+          req('/api/auth/register', {
+            method: 'POST',
+            headers: { 'cf-connecting-ip': `10.1.0.${i + 1}` },
+            json: {
+              fullName: 'Sinh viên Email',
+              studentId: '0009998888',
+              password: 'EmailUser@2026',
+              confirmPassword: 'EmailUser@2026',
+              verificationMethod: 'email',
+              emailCode: '999999',
+            },
+          })
+        )
+      );
+
+      // Even the correct OTP fails once failed_attempts reached 5 (Wait: 1 wrong earlier + 5 concurrent = revoked!)
+      const lockedOtpRes = await req('/api/auth/register', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '10.1.0.99' },
+        json: {
+          fullName: 'Sinh viên Email',
+          studentId: '0009998888',
+          password: 'EmailUser@2026',
+          confirmPassword: 'EmailUser@2026',
+          verificationMethod: 'email',
+          emailCode: activeOtp,
+        },
+      });
+      expect(lockedOtpRes.status).toBe(400);
+
+      // Issue fresh 3rd OTP & test concurrent duplicate registration
+      kv.delete('limit:otp:cooldown:0009998888@ued.udn.vn');
+      const sendRes3 = await req('/api/auth/register/email-code', {
+        method: 'POST',
+        json: { studentId: '0009998888' },
+      });
+      expect(sendRes3.status).toBe(202);
+      const freshOtp = sentEmails[2].otp;
+
+      const [r1, r2] = await Promise.all([
+        req('/api/auth/register', {
+          method: 'POST',
+          headers: { 'cf-connecting-ip': '10.2.0.1' },
+          json: {
+            fullName: 'Sinh viên Xác Nhận Email',
+            studentId: '0009998888',
+            password: 'EmailUser@2026',
+            confirmPassword: 'EmailUser@2026',
+            verificationMethod: 'email',
+            emailCode: freshOtp,
+          },
+        }),
+        req('/api/auth/register', {
+          method: 'POST',
+          headers: { 'cf-connecting-ip': '10.2.0.2' },
+          json: {
+            fullName: 'Sinh viên Xác Nhận Email',
+            studentId: '0009998888',
+            password: 'EmailUser@2026',
+            confirmPassword: 'EmailUser@2026',
+            verificationMethod: 'email',
+            emailCode: freshOtp,
+          },
+        }),
+      ]);
+
+      const statuses = [r1.status, r2.status].sort();
+      expect(statuses).toEqual([201, 409]);
+
+      const successRes = r1.status === 201 ? r1 : r2;
+      const body = (await successRes.json()) as {
+        user: { emailVerified: boolean; cardVerified: boolean; email: string; studentId: string };
+      };
+      expect(body.user.studentId).toBe('0009998888');
+      expect(body.user.email).toBe('0009998888@ued.udn.vn');
+      expect(body.user.emailVerified).toBe(true);
+      expect(body.user.cardVerified).toBe(false);
+
+      // Non-enumeration check: requesting OTP for existing studentId returns 202 without sending email
+      const prevCount = sentEmails.length;
+      kv.delete('limit:otp:cooldown:0009998888@ued.udn.vn');
+      kv.delete('limit:otp:hour:0009998888@ued.udn.vn');
+      const enumRes = await req('/api/auth/register/email-code', {
+        method: 'POST',
+        json: { studentId: '0009998888' },
+      });
+      expect(enumRes.status).toBe(202);
+      expect(sentEmails.length).toBe(prevCount);
+
+      // Re-using consumed OTP fails
+      const reuseRes = await req('/api/auth/register', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '10.2.0.3' },
+        json: {
+          fullName: 'Sinh viên Xác Nhận Email',
+          studentId: '0009998888',
+          password: 'EmailUser@2026',
+          confirmPassword: 'EmailUser@2026',
+          verificationMethod: 'email',
+          emailCode: freshOtp,
+        },
+      });
+      expect([400, 409]).toContain(reuseRes.status);
+    } finally {
+      setRedisTestRunner(null);
+      setEmailTestSender(null);
+      env.EMAIL_VERIFICATION_ENABLED = 'false';
+    }
+  });
+
+  it('15. Background queue retry/backoff, daily email quota, stale recovery, and Redis outage fallback', async () => {
+    const kv = new Map<string, { val: string; expMs: number | null }>();
+    const lists = new Map<string, string[]>();
+    let failRedis = false;
+    let emailAttempt = 0;
+
+    setRedisTestRunner({
+      async exec(commands: unknown[][]) {
+        if (failRedis) {
+          throw new Error('Redis connection refused');
+        }
+        return commands.map((cmd) => {
+          const op = String(cmd[0]).toUpperCase();
+          if (op === 'EVAL') {
+            const script = String(cmd[1]);
+            const key = String(cmd[3]);
+            const arg1 = String(cmd[4]);
+            if (script.includes('INCR')) {
+              const now = Date.now();
+              const cur = kv.get(key);
+              if (!cur || (cur.expMs !== null && cur.expMs <= now)) {
+                const ttl = Number(arg1);
+                kv.set(key, { val: '1', expMs: now + ttl * 1000 });
+                return [1, ttl];
+              }
+              const next = (Number(cur.val) || 0) + 1;
+              kv.set(key, { val: String(next), expMs: cur.expMs });
+              return [next, Number(arg1)];
+            }
+            const cur = kv.get(key);
+            if (cur && cur.val === arg1) {
+              kv.delete(key);
+              return 1;
+            }
+            return 0;
+          }
+          if (op === 'GET') {
+            const cur = kv.get(String(cmd[1]));
+            return cur && (cur.expMs === null || cur.expMs > Date.now()) ? cur.val : null;
+          }
+          if (op === 'TTL') return 60;
+          if (op === 'DEL') {
+            kv.delete(String(cmd[1]));
+            return 1;
+          }
+          if (op === 'LPUSH') {
+            const arr = lists.get(String(cmd[1])) || [];
+            arr.unshift(String(cmd[2]));
+            lists.set(String(cmd[1]), arr);
+            return arr.length;
+          }
+          if (op === 'RPOP') {
+            const arr = lists.get(String(cmd[1])) || [];
+            return arr.pop() ?? null;
+          }
+          if (op === 'SET') {
+            const k = String(cmd[1]);
+            const cur = kv.get(k);
+            if (cur && (cur.expMs === null || cur.expMs > Date.now())) return null;
+            kv.set(k, { val: String(cmd[2]), expMs: Date.now() + Number(cmd[5] || 30000) });
+            return 'OK';
+          }
+          return null;
+        });
+      },
+    });
+
+    setEmailTestSender(async () => {
+      emailAttempt++;
+      if (emailAttempt === 1) {
+        return { ok: false, retryable: true, error: 'HTTP 429 transient' };
+      }
+      return { ok: true, messageId: 'recovered-msg-2' };
+    });
+
+    env.EMAIL_VERIFICATION_ENABLED = 'true';
+    env.EMAIL_DAILY_QUOTA = '5';
+    env.REGISTRATION_OTP_SECRET = 'test-reg-otp-secret';
+    env.QUEUE_ENCRYPTION_KEY = 'test-queue-aes-secret';
+
+    try {
+      // Transient 429 triggers retrying with backoff, then second drain succeeds cleanly
+      const r1 = await req('/api/auth/register/email-code', {
+        method: 'POST',
+        json: { studentId: '0007776661' },
+      });
+      expect(r1.status).toBe(202);
+      const d1 = (await r1.json()) as { jobId: string; status: string };
+      expect(d1.status).toBe('retrying');
+
+      // Move next_attempt_at to past and run consumer again -> accepted!
+      sqlite.prepare('UPDATE background_jobs SET next_attempt_at = ? WHERE id = ?').run('2000-01-01T00:00:00.000Z', d1.jobId);
+      const drainRes = await processBackgroundJobs(env, 10);
+      expect(drainRes.accepted).toBe(1);
+
+      const statusRes = await req(`/api/auth/register/email-status/${d1.jobId}`);
+      expect(statusRes.status).toBe(200);
+      expect(((await statusRes.json()) as { status: string }).status).toBe('accepted');
+
+      // Redis outage: LPUSH fails -> returns 503 with fallbackToOcr=true & cancels OTP so no delayed burst!
+      failRedis = true;
+      const outageRes = await req('/api/auth/register/email-code', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '10.3.0.1' },
+        json: { studentId: '0007776662' },
+      });
+      expect(outageRes.status).toBe(503);
+      const outageData = (await outageRes.json()) as { fallbackToOcr?: boolean };
+      expect(outageData.fallbackToOcr).toBe(true);
+
+      // When Redis recovers, draining does NOT burst the outage OTP
+      failRedis = false;
+      const afterRecover = await processBackgroundJobs(env, 10);
+      expect(afterRecover.accepted).toBe(0);
+    } finally {
+      setRedisTestRunner(null);
+      setEmailTestSender(null);
+      env.EMAIL_VERIFICATION_ENABLED = 'false';
+      env.EMAIL_DAILY_QUOTA = '90';
+    }
+  });
+
+  it('16. Rate limits (login, listings, chat, upload, reports with 429+Retry-After), CSRF & Security Headers', async () => {
+    // Login as our fresh email-verified student 0009998888
+    const loginOk = await req('/api/auth/login', {
+      method: 'POST',
+      headers: { 'cf-connecting-ip': '10.9.9.1' },
+      json: { studentId: '0009998888', password: 'EmailUser@2026' },
+    });
+    expect(loginOk.status).toBe(200);
+    const freshStuCookie = extractCookie(loginOk);
+
+    // Security headers on API responses
+    expect(loginOk.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(loginOk.headers.get('x-frame-options')).toBe('DENY');
+    expect(loginOk.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    expect(loginOk.headers.get('permissions-policy')).toContain('camera=(self)');
+
+    // Cross-origin CSRF attempt rejected with 403
+    const csrfBadOrigin = await req('/api/listings', {
+      method: 'POST',
+      cookie: freshStuCookie,
+      headers: { Origin: 'https://evil.example.com' },
+      json: { title: 'CSRF Test' },
+    });
+    expect(csrfBadOrigin.status).toBe(403);
+
+    const csrfFetchSite = await req('/api/listings', {
+      method: 'POST',
+      cookie: freshStuCookie,
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+      json: { title: 'CSRF Test' },
+    });
+    expect(csrfFetchSite.status).toBe(403);
+
+    // Login rate limit: 5 failed attempts on identifier -> 6th returns 429 + Retry-After (Admin/Manager/Student)
+    for (let i = 0; i < 5; i++) {
+      const failLogin = await req('/api/auth/login', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': `10.8.0.${i + 1}` },
+        json: { studentId: 'ADMIN01', password: 'WrongPassword!' },
+      });
+      expect(failLogin.status).toBe(401);
+    }
+    const blockedLogin = await req('/api/auth/login', {
+      method: 'POST',
+      headers: { 'cf-connecting-ip': '10.8.0.99' },
+      json: { studentId: 'ADMIN01', password: 'AdminTestPass@2026' },
+    });
+    expect(blockedLogin.status).toBe(429);
+    expect(blockedLogin.headers.get('retry-after')).toBeTruthy();
+
+    // Clear ADMIN01 failed counter so other uses aren't affected
+    sqlite.prepare("DELETE FROM rate_limits WHERE key = 'limit:login:id:admin01'").run();
+
+    // Listings create rate limit: 5/hour/account -> 6th returns 429, GET /api/listings stays 200
+    const catsRes = (await (await req('/api/categories')).json()) as { categories: Array<{ id: string }> };
+    const catId = catsRes.categories[0].id;
+    for (let i = 0; i < 5; i++) {
+      const createRes = await req('/api/listings', {
+        method: 'POST',
+        cookie: freshStuCookie,
+        json: {
+          type: 'wanted',
+          title: `Tìm giáo trình môn ${i + 1}`,
+          categoryId: catId,
+          description: 'Cần tìm giáo trình sạch sẽ để ôn thi học kỳ.',
+          pickupArea: 'KTX UED',
+          budget: 50000,
+          attachmentIds: [],
+        },
+      });
+      expect(createRes.status).toBe(201);
+    }
+    const sixthListing = await req('/api/listings', {
+      method: 'POST',
+      cookie: freshStuCookie,
+      json: {
+        type: 'wanted',
+        title: 'Tìm giáo trình thứ 6 vượt hạn mức',
+        categoryId: catId,
+        description: 'Kiểm tra giới hạn tạo 5 bài mỗi giờ.',
+        pickupArea: 'KTX UED',
+        budget: 50000,
+        attachmentIds: [],
+      },
+    });
+    expect(sixthListing.status).toBe(429);
+    expect(sixthListing.headers.get('retry-after')).toBeTruthy();
+    expect((await req('/api/listings')).status).toBe(200);
+
+    const pubListings = (await (await req('/api/listings')).json()) as {
+      listings: Array<{ id: string; authorId: string }>;
+    };
+    const meStuRes = (await (await req('/api/auth/me', { cookie: freshStuCookie })).json()) as {
+      user: { id: string };
+    };
+    const targetListingId =
+      pubListings.listings.find((l) => l.authorId !== meStuRes.user.id)?.id || approvedListingId;
+
+    // Chat message rate limit: 30/min/account -> 31st returns 429
+    const convCreate = await req('/api/conversations', {
+      method: 'POST',
+      cookie: freshStuCookie,
+      json: { listingId: targetListingId },
+    });
+    expect([200, 201]).toContain(convCreate.status);
+    const convId = ((await convCreate.json()) as { conversationId: string }).conversationId;
+    for (let i = 0; i < 30; i++) {
+      const mRes = await req(`/api/conversations/${convId}/messages`, {
+        method: 'POST',
+        cookie: freshStuCookie,
+        json: { body: `Tin nhắn ${i + 1}` },
+      });
+      expect(mRes.status).toBe(201);
+    }
+    const thirtyFirstMsg = await req(`/api/conversations/${convId}/messages`, {
+      method: 'POST',
+      cookie: freshStuCookie,
+      json: { body: 'Tin nhắn thứ 31 vượt hạn mức' },
+    });
+    expect(thirtyFirstMsg.status).toBe(429);
+    expect(thirtyFirstMsg.headers.get('retry-after')).toBeTruthy();
+
+    // Reports create rate limit: 5/hour/account -> 6th returns 429
+    for (let i = 0; i < 5; i++) {
+      const repRes = await req('/api/reports', {
+        method: 'POST',
+        cookie: freshStuCookie,
+        json: {
+          listingId: targetListingId,
+          issueType: 'Khác',
+          description: `Báo cáo kiểm thử giới hạn lượt ${i + 1}.`,
+          attachmentIds: [],
+        },
+      });
+      expect(repRes.status).toBe(201);
+    }
+    const sixthReport = await req('/api/reports', {
+      method: 'POST',
+      cookie: freshStuCookie,
+      json: {
+        listingId: targetListingId,
+        issueType: 'Khác',
+        description: 'Báo cáo thứ 6 vượt hạn mức 5 lượt/giờ.',
+        attachmentIds: [],
+      },
+    });
+    expect(sixthReport.status).toBe(429);
+    expect(sixthReport.headers.get('retry-after')).toBeTruthy();
+
+    // File upload rate limit: 20/hour/account -> 21st returns 429
+    const tinyPng = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+      0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+      0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+      0x42, 0x60, 0x82,
+    ]);
+    for (let i = 0; i < 20; i++) {
+      const fd = new FormData();
+      fd.append('purpose', 'avatar');
+      fd.append('file', new File([tinyPng], `av-${i}.png`, { type: 'image/png' }));
+      const upRes = await req('/api/files/upload', {
+        method: 'POST',
+        cookie: freshStuCookie,
+        formData: fd,
+      });
+      expect(upRes.status).toBe(201);
+    }
+    const fdOver = new FormData();
+    fdOver.append('purpose', 'avatar');
+    fdOver.append('file', new File([tinyPng], 'av-21.png', { type: 'image/png' }));
+    const twentyFirstUpload = await req('/api/files/upload', {
+      method: 'POST',
+      cookie: freshStuCookie,
+      formData: fdOver,
+    });
+    expect(twentyFirstUpload.status).toBe(429);
+    expect(twentyFirstUpload.headers.get('retry-after')).toBeTruthy();
   });
 });

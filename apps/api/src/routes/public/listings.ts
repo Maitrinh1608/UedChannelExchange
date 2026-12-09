@@ -3,6 +3,8 @@ import type { AppContextEnv, PricingRule } from '../../types';
 import { requireAuth, requireStudent } from '../../lib/auth';
 import { generateId } from '../../lib/crypto';
 import { fulfillmentUpdateSchema, listingInputSchema } from '../../lib/validation';
+import { getEmailDomain, isEmailVerificationEnabled } from '../../lib/email-provider';
+import { enforceRateRules, RATE_LIMIT_POLICIES } from '../../lib/rate-limit';
 
 export const listingRoutes = new Hono<AppContextEnv>();
 
@@ -161,6 +163,8 @@ listingRoutes.get('/config', async (c) => {
       isActive: a.is_active === 1,
     })),
     supportContact: supportRow?.value || '',
+    emailVerificationEnabled: isEmailVerificationEnabled(c.env),
+    emailDomain: getEmailDomain(c.env),
   });
 });
 
@@ -404,6 +408,16 @@ async function verifyListingAttachments(
 
 listingRoutes.post('/listings', requireStudent, async (c) => {
   const user = c.get('user')!;
+  const limited = await enforceRateRules(c, [
+    {
+      key: `limit:listing:create:${user.id}`,
+      limit: RATE_LIMIT_POLICIES.LISTING_CREATE_HOURLY_MAX,
+      windowSeconds: 3600,
+      message: 'Bạn đã đạt giới hạn tối đa 5 bài đăng mới mỗi giờ. Vui lòng thử lại sau.',
+    },
+  ]);
+  if (limited) return limited;
+
   const body = await c.req.json().catch(() => null);
   const parsed = listingInputSchema.safeParse(body);
 
@@ -475,6 +489,16 @@ listingRoutes.post('/listings', requireStudent, async (c) => {
 
 listingRoutes.put('/listings/:id', requireAuth, async (c) => {
   const user = c.get('user')!;
+  const limited = await enforceRateRules(c, [
+    {
+      key: `limit:listing:write:${user.id}`,
+      limit: RATE_LIMIT_POLICIES.WRITE_GENERAL_15M_MAX,
+      windowSeconds: 15 * 60,
+      message: 'Bạn thao tác chỉnh sửa quá nhanh. Vui lòng thử lại sau ít phút.',
+    },
+  ]);
+  if (limited) return limited;
+
   const id = c.req.param('id');
 
   const existing = await c.env.DB.prepare(
@@ -576,6 +600,16 @@ listingRoutes.put('/listings/:id', requireAuth, async (c) => {
 
 listingRoutes.patch('/listings/:id/fulfillment', requireAuth, async (c) => {
   const user = c.get('user')!;
+  const limited = await enforceRateRules(c, [
+    {
+      key: `limit:listing:write:${user.id}`,
+      limit: RATE_LIMIT_POLICIES.WRITE_GENERAL_15M_MAX,
+      windowSeconds: 15 * 60,
+      message: 'Bạn thao tác cập nhật trạng thái quá nhanh. Vui lòng thử lại sau ít phút.',
+    },
+  ]);
+  if (limited) return limited;
+
   const id = c.req.param('id');
 
   const existing = await c.env.DB.prepare(

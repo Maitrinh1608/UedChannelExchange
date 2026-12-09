@@ -12,3 +12,20 @@ SUPABASE_EVIDENCE_BUCKET=ued-report-evidence
 
 # Chế độ local storage fallback khi chưa cấu hình Supabase (chỉ dùng cho dev/test local)
 LOCAL_STORAGE_FALLBACK=true
+
+# Upstash Redis Free (REST API) cho hàng chờ tác vụ nền và rate limit
+UPSTASH_REDIS_REST_URL=https://your-upstash-endpoint.upstash.io
+UPSTASH_REDIS_REST_TOKEN=your-upstash-rest-token
+
+# Dịch vụ gửi email (Resend Free) - chỉ bật sau khi xác minh tên miền gửi
+EMAIL_VERIFICATION_ENABLED=false
+RESEND_API_KEY=re_your_resend_api_key
+EMAIL_FROM=UedChannelExchange <no-reply@your-verified-domain.example>
+EMAIL_DOMAIN=ued.udn.vn
+EMAIL_DAILY_QUOTA=90
+
+# Khóa bí mật phía server (tách riêng khóa OTP, reset code và mã hóa job)
+RESET_CODE_SECRET=replace-with-random-reset-code-secret
+REGISTRATION_OTP_SECRET=replace-with-random-registration-otp-secret
+QUEUE_ENCRYPTION_KEY=replace-with-random-queue-encryption-key
+CRON_SECRET=replace-with-random-cron-secret
