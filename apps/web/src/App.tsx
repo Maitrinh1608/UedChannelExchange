@@ -18,7 +18,8 @@ export default function App() {
       <AuthProvider>
         <Routes>
           {/* Khu vực Quản trị (Admin) - Layout & Sidebar riêng */}
-          <Route path="/admin" element={<Navigate to="/admin/listing-types" replace />} />
+          <Route path="/admin" element={<Navigate to="/admin/overview" replace />} />
+          <Route path="/admin/overview" element={<AdminPage section="overview" />} />
           <Route path="/admin/listing-types" element={<AdminPage section="listing-types" />} />
           <Route path="/admin/categories" element={<AdminPage section="categories" />} />
           <Route path="/admin/item-conditions" element={<AdminPage section="item-conditions" />} />

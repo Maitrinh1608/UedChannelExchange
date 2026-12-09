@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  BarChart3,
   Check,
   Copy,
   Eye,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  type AdminOverviewData,
   type Category,
   type ItemConditionConfig,
   type ListingTypeConfig,
@@ -30,6 +32,7 @@ import { formatDateTime } from '../lib/format';
 import { ManagementShell, type SidebarNavItem } from '../components/ManagementShell';
 
 export type AdminSection =
+  | 'overview'
   | 'listing-types'
   | 'categories'
   | 'item-conditions'
@@ -37,6 +40,7 @@ export type AdminSection =
   | 'managers';
 
 const ADMIN_NAV_ITEMS: SidebarNavItem[] = [
+  { to: '/admin/overview', label: 'Tổng quan', icon: <BarChart3 size={17} /> },
   { to: '/admin/listing-types', label: 'Loại bài đăng', icon: <Tags size={17} /> },
   { to: '/admin/categories', label: 'Danh mục đồ dùng', icon: <FolderTree size={17} /> },
   { to: '/admin/item-conditions', label: 'Tình trạng món đồ', icon: <SlidersHorizontal size={17} /> },
@@ -50,6 +54,11 @@ export function AdminPage({ section }: { section: AdminSection }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const [overview, setOverview] = useState<AdminOverviewData | null>(null);
+  const [rangeMode, setRangeMode] = useState<'7d' | '30d' | 'custom'>('7d');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
 
   const [listingTypes, setListingTypes] = useState<ListingTypeConfig[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -92,7 +101,18 @@ export function AdminPage({ section }: { section: AdminSection }) {
     setLoading(true);
     setError(null);
     try {
-      if (section === 'listing-types') {
+      if (section === 'overview') {
+        const res = await api.adminGetOverview({
+          range: rangeMode,
+          from: rangeMode === 'custom' ? customFrom : undefined,
+          to: rangeMode === 'custom' ? customTo : undefined,
+        });
+        setOverview(res);
+        if (!customFrom && !customTo) {
+          setCustomFrom(res.range.from);
+          setCustomTo(res.range.to);
+        }
+      } else if (section === 'listing-types') {
         const res = await api.adminGetListingTypes();
         setListingTypes(res.listingTypes);
       } else if (section === 'categories') {
@@ -120,7 +140,7 @@ export function AdminPage({ section }: { section: AdminSection }) {
     } finally {
       setLoading(false);
     }
-  }, [section]);
+  }, [section, rangeMode, customFrom, customTo]);
 
   useEffect(() => {
     setNotice(null);
@@ -423,15 +443,17 @@ export function AdminPage({ section }: { section: AdminSection }) {
   }
 
   const sectionHeading =
-    section === 'listing-types'
-      ? 'Loại bài đăng'
-      : section === 'categories'
-        ? 'Danh mục đồ dùng'
-        : section === 'item-conditions'
-          ? 'Tình trạng món đồ'
-          : section === 'pickup-areas'
-            ? 'Khu vực giao nhận'
-            : 'Tài khoản Manager';
+    section === 'overview'
+      ? 'Tổng quan hệ thống'
+      : section === 'listing-types'
+        ? 'Loại bài đăng'
+        : section === 'categories'
+          ? 'Danh mục đồ dùng'
+          : section === 'item-conditions'
+            ? 'Tình trạng món đồ'
+            : section === 'pickup-areas'
+              ? 'Khu vực giao nhận'
+              : 'Tài khoản Manager';
 
   return (
     <ManagementShell
@@ -449,6 +471,155 @@ export function AdminPage({ section }: { section: AdminSection }) {
 
       {loading ? (
         <div className="empty-state">Đang tải dữ liệu...</div>
+      ) : section === 'overview' && overview ? (
+        <div>
+          <div className="form-hint" style={{ fontWeight: 700, marginBottom: '0.5rem' }}>
+            Tổng hiện tại trên hệ thống
+          </div>
+          <div className="kpi-grid">
+            <div className="kpi-card">
+              <div className="kpi-label">Sinh viên</div>
+              <div className="kpi-value">{overview.students.total}</div>
+              <div className="kpi-sub">
+                Hoạt động: <strong>{overview.students.active}</strong> • Bị khóa:{' '}
+                <strong>{overview.students.locked}</strong>
+              </div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">Tài khoản Manager</div>
+              <div className="kpi-value">{overview.managers.total}</div>
+              <div className="kpi-sub">
+                Hoạt động: <strong>{overview.managers.active}</strong> • Bị khóa:{' '}
+                <strong>{overview.managers.locked}</strong>
+              </div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">Bài đăng</div>
+              <div className="kpi-value">{overview.listings.total}</div>
+              <div className="kpi-sub">
+                Chờ duyệt: <strong>{overview.listings.pending}</strong> • Đã công khai:{' '}
+                <strong>{overview.listings.approved}</strong>
+              </div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">Báo cáo chưa xử lý</div>
+              <div className="kpi-value">{overview.reports.unresolved}</div>
+              <div className="kpi-sub">
+                Chờ xử lý: <strong>{overview.reports.pending}</strong> • Đang xử lý:{' '}
+                <strong>{overview.reports.inProgress}</strong>
+              </div>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="row-between" style={{ marginBottom: '0.75rem' }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.05rem', color: '#123a6d' }}>
+                  Phát sinh trong khoảng chọn ({overview.range.from} → {overview.range.to})
+                </h2>
+                <div className="form-hint" style={{ marginTop: 2 }}>
+                  Bài đăng mới: <strong>{overview.periodTotals.newListings}</strong> • Sinh viên
+                  đăng ký mới: <strong>{overview.periodTotals.newStudents}</strong>
+                </div>
+              </div>
+
+              <div className="row">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${rangeMode === '7d' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setRangeMode('7d')}
+                >
+                  7 ngày
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${rangeMode === '30d' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setRangeMode('30d')}
+                >
+                  30 ngày
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${rangeMode === 'custom' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setRangeMode('custom')}
+                >
+                  Tùy chọn ngày
+                </button>
+              </div>
+            </div>
+
+            {rangeMode === 'custom' && (
+              <div className="row card-cream" style={{ marginBottom: '0.85rem', alignItems: 'flex-end' }}>
+                <div>
+                  <label className="form-label">Từ ngày</label>
+                  <input
+                    type="date"
+                    className="input"
+                    value={customFrom}
+                    onChange={(e) => setCustomFrom(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Đến ngày</label>
+                  <input
+                    type="date"
+                    className="input"
+                    value={customTo}
+                    onChange={(e) => setCustomTo(e.target.value)}
+                  />
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => void loadSection()}>
+                  Áp dụng
+                </button>
+              </div>
+            )}
+
+            <div className="row" style={{ gap: '1rem', fontSize: '0.84rem', marginBottom: '0.35rem' }}>
+              <span className="row" style={{ gap: '0.35rem' }}>
+                <span style={{ width: 12, height: 12, background: '#1b4f91', borderRadius: 3, display: 'inline-block' }} />
+                Bài đăng mới
+              </span>
+              <span className="row" style={{ gap: '0.35rem' }}>
+                <span style={{ width: 12, height: 12, background: '#d97706', borderRadius: 3, display: 'inline-block' }} />
+                Sinh viên đăng ký mới
+              </span>
+            </div>
+
+            {overview.periodTotals.newListings === 0 && overview.periodTotals.newStudents === 0 ? (
+              <div className="empty-state" style={{ marginTop: '0.6rem' }}>
+                Chưa có bài đăng hoặc sinh viên đăng ký mới trong khoảng thời gian đã chọn (0).
+              </div>
+            ) : (
+              <div className="chart-scroll">
+                <div className="chart-bars">
+                  {(() => {
+                    const maxVal = Math.max(
+                      1,
+                      ...overview.series.map((s) => Math.max(s.newListings, s.newStudents))
+                    );
+                    return overview.series.map((pt) => {
+                      const hListings = Math.max(2, Math.round((pt.newListings / maxVal) * 124));
+                      const hStudents = Math.max(2, Math.round((pt.newStudents / maxVal) * 124));
+                      return (
+                        <div
+                          key={pt.date}
+                          className="chart-day"
+                          title={`${pt.date}: ${pt.newListings} bài mới, ${pt.newStudents} sinh viên mới`}
+                        >
+                          <div className="chart-pair">
+                            <div className="chart-bar listings" style={{ height: pt.newListings ? hListings : 2 }} />
+                            <div className="chart-bar students" style={{ height: pt.newStudents ? hStudents : 2 }} />
+                          </div>
+                          <span className="chart-day-label">{pt.date.slice(5)}</span>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       ) : section === 'listing-types' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <form onSubmit={handleAddListingType} className="card-cream">
@@ -457,7 +628,7 @@ export function AdminPage({ section }: { section: AdminSection }) {
             </h2>
             <div className="row" style={{ gap: '0.65rem', alignItems: 'flex-end' }}>
               <div style={{ flex: 1, minWidth: 180 }}>
-                <label className="form-label">Tên hiển thị (slug tự sinh)</label>
+                <label className="form-label">Tên hiển thị</label>
                 <input
                   type="text"
                   className="input"
@@ -499,14 +670,10 @@ export function AdminPage({ section }: { section: AdminSection }) {
             return (
               <div key={lt.code} className="card">
                 <div className="row" style={{ gap: '0.75rem', alignItems: 'flex-end' }}>
-                  <div style={{ minWidth: 110 }}>
-                    <div className="form-label">
-                      Mã <span className="form-hint">({lt.listingCount ?? 0} bài)</span>
-                    </div>
-                    <code>{lt.code}</code>
-                  </div>
                   <div style={{ flex: 1, minWidth: 180 }}>
-                    <label className="form-label">Tên hiển thị</label>
+                    <label className="form-label">
+                      Tên hiển thị <span className="form-hint">({lt.listingCount ?? 0} bài)</span>
+                    </label>
                     <input
                       type="text"
                       className="input"
@@ -606,7 +773,7 @@ export function AdminPage({ section }: { section: AdminSection }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <form onSubmit={handleAddCategory} className="card-cream row" style={{ alignItems: 'flex-end' }}>
             <div style={{ flex: 1, minWidth: 200 }}>
-              <label className="form-label">Thêm danh mục mới (slug tự sinh ở máy chủ)</label>
+              <label className="form-label">Thêm danh mục mới</label>
               <input
                 type="text"
                 className="input"
@@ -695,7 +862,7 @@ export function AdminPage({ section }: { section: AdminSection }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <form onSubmit={handleAddCondition} className="card-cream row" style={{ alignItems: 'flex-end' }}>
             <div style={{ flex: 1, minWidth: 200 }}>
-              <label className="form-label">Thêm tình trạng món đồ mới (mã tự sinh ở máy chủ)</label>
+              <label className="form-label">Thêm tình trạng món đồ mới</label>
               <input
                 type="text"
                 className="input"
@@ -1011,7 +1178,7 @@ export function AdminPage({ section }: { section: AdminSection }) {
                   </span>
                 </div>
                 <div className="form-hint" style={{ marginBottom: '0.5rem' }}>
-                  Tạo lúc: {formatDateTime(m.createdAt)} • ID nội bộ: {m.id.slice(0, 8)}…
+                  Tạo lúc: {formatDateTime(m.createdAt)}
                 </div>
                 {m.isLocked && (
                   <div className="alert alert-error" style={{ marginBottom: '0.6rem' }}>

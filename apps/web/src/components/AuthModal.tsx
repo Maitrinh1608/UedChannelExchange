@@ -124,7 +124,7 @@ export function AuthModal() {
     closeAuthModal(false);
 
     if (loggedInUser.role === 'admin') {
-      navigate('/admin/listing-types', { replace: true });
+      navigate('/admin/overview', { replace: true });
       return;
     }
     if (loggedInUser.role === 'manager') {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Check,
   ClipboardCheck,
@@ -34,15 +34,51 @@ const MANAGER_NAV_ITEMS: SidebarNavItem[] = [
 
 export function ManagerPage({ section }: { section: ManagerSection }) {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [listingFilter, setListingFilter] = useState('pending');
   const [reportFilter, setReportFilter] = useState('all');
-  const [studentQuery, setStudentQuery] = useState('');
-  const [studentFilter, setStudentFilter] = useState('all');
+
+  const studentQuery = searchParams.get('q') || '';
+  const studentFilter = searchParams.get('status') || 'all';
+  const studentClass = searchParams.get('className') || 'all';
+  const studentMajor = searchParams.get('majorName') || 'all';
+  const studentFrom = searchParams.get('from') || '';
+  const studentTo = searchParams.get('to') || '';
+  const studentSort = searchParams.get('sort') === 'oldest' ? 'oldest' : 'newest';
+  const studentPage = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+
+  const [draftQuery, setDraftQuery] = useState(studentQuery);
+  useEffect(() => {
+    setDraftQuery(studentQuery);
+  }, [studentQuery]);
+
+  function updateStudentParams(patch: Record<string, string | number | null>) {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null || v === '' || v === 'all' || (k === 'sort' && v === 'newest') || (k === 'page' && Number(v) <= 1)) {
+        next.delete(k);
+      } else {
+        next.set(k, String(v));
+      }
+    }
+    setSearchParams(next, { replace: true });
+  }
 
   const [listings, setListings] = useState<Listing[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [students, setStudents] = useState<StudentAccount[]>([]);
+  const [studentStats, setStudentStats] = useState({ total: 0, active: 0, locked: 0 });
+  const [studentFacets, setStudentFacets] = useState<{ classes: string[]; majors: string[] }>({
+    classes: [],
+    majors: [],
+  });
+  const [studentPagination, setStudentPagination] = useState({
+    page: 1,
+    pageSize: 10,
+    filteredTotal: 0,
+    totalPages: 1,
+  });
   const [lockReasons, setLockReasons] = useState<Record<string, string>>({});
   const [issuedResetCodes, setIssuedResetCodes] = useState<Record<string, { code: string; expiresAt: string }>>({});
   const [copiedResetId, setCopiedResetId] = useState<string | null>(null);
@@ -74,15 +110,40 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
         }
         setReportEdits(initial);
       } else {
-        const res = await api.managerGetStudents(studentQuery, studentFilter);
+        const res = await api.managerGetStudents({
+          q: studentQuery,
+          status: studentFilter,
+          className: studentClass,
+          majorName: studentMajor,
+          from: studentFrom,
+          to: studentTo,
+          sort: studentSort,
+          page: studentPage,
+          pageSize: 10,
+        });
         setStudents(res.students);
+        setStudentStats(res.stats);
+        setStudentFacets(res.facets);
+        setStudentPagination(res.pagination);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không tải được dữ liệu quản lý.');
     } finally {
       setLoading(false);
     }
-  }, [section, listingFilter, reportFilter, studentQuery, studentFilter]);
+  }, [
+    section,
+    listingFilter,
+    reportFilter,
+    studentQuery,
+    studentFilter,
+    studentClass,
+    studentMajor,
+    studentFrom,
+    studentTo,
+    studentSort,
+    studentPage,
+  ]);
 
   useEffect(() => {
     setNotice(null);
@@ -179,37 +240,149 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
 
       {section === 'students' ? (
         <div>
-          <div className="search-panel">
-            <div className="row">
+          <div className="kpi-grid">
+            <div className="kpi-card">
+              <div className="kpi-label">Tổng sinh viên</div>
+              <div className="kpi-value">{studentStats.total}</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">Đang hoạt động</div>
+              <div className="kpi-value">{studentStats.active}</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">Bị khóa</div>
+              <div className="kpi-value">{studentStats.locked}</div>
+            </div>
+          </div>
+
+          <form
+            className="search-panel"
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateStudentParams({ q: draftQuery.trim(), page: 1 });
+            }}
+          >
+            <div className="search-row">
               <input
                 type="search"
                 className="input"
-                placeholder="Tìm theo họ tên hoặc mã sinh viên..."
-                value={studentQuery}
-                onChange={(e) => setStudentQuery(e.target.value)}
-                style={{ flex: 1, minWidth: 200 }}
+                placeholder="Tìm theo họ tên (có/không dấu) hoặc mã sinh viên..."
+                value={draftQuery}
+                onChange={(e) => setDraftQuery(e.target.value)}
+                aria-label="Tìm theo họ tên hoặc mã sinh viên"
               />
+              <button type="submit" className="btn btn-primary btn-sm">
+                <Search size={15} />
+                Tìm
+              </button>
+              {(studentQuery ||
+                studentFilter !== 'all' ||
+                studentClass !== 'all' ||
+                studentMajor !== 'all' ||
+                studentFrom ||
+                studentTo ||
+                studentSort !== 'newest') && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setDraftQuery('');
+                    setSearchParams(new URLSearchParams(), { replace: true });
+                  }}
+                >
+                  Xóa bộ lọc
+                </button>
+              )}
+            </div>
+
+            <div className="filter-grid">
               <select
                 className="select"
                 value={studentFilter}
-                onChange={(e) => setStudentFilter(e.target.value)}
-                style={{ width: 190 }}
+                onChange={(e) => updateStudentParams({ status: e.target.value, page: 1 })}
+                aria-label="Lọc theo trạng thái"
               >
                 <option value="all">Tất cả trạng thái</option>
                 <option value="active">Đang hoạt động</option>
                 <option value="locked">Đang bị khóa</option>
               </select>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => void loadData()}>
-                <Search size={15} />
-                Tìm
-              </button>
+
+              <select
+                className="select"
+                value={studentClass}
+                onChange={(e) => updateStudentParams({ className: e.target.value, page: 1 })}
+                aria-label="Lọc theo lớp"
+              >
+                <option value="all">Tất cả lớp</option>
+                <option value="__unset__">Chưa cập nhật</option>
+                {studentFacets.classes.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="select"
+                value={studentMajor}
+                onChange={(e) => updateStudentParams({ majorName: e.target.value, page: 1 })}
+                aria-label="Lọc theo ngành/khoa"
+              >
+                <option value="all">Tất cả ngành/khoa</option>
+                <option value="__unset__">Chưa cập nhật</option>
+                {studentFacets.majors.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                type="date"
+                className="input"
+                value={studentFrom}
+                onChange={(e) => updateStudentParams({ from: e.target.value, page: 1 })}
+                aria-label="Đăng ký từ ngày"
+                title="Đăng ký từ ngày"
+              />
+
+              <input
+                type="date"
+                className="input"
+                value={studentTo}
+                onChange={(e) => updateStudentParams({ to: e.target.value, page: 1 })}
+                aria-label="Đăng ký đến ngày"
+                title="Đăng ký đến ngày"
+              />
             </div>
-          </div>
+
+            <div className="row-between" style={{ marginTop: '0.65rem' }}>
+              <div className="form-hint">
+                Kết quả sau khi lọc: <strong>{studentPagination.filteredTotal}</strong> /{' '}
+                <strong>{studentStats.total}</strong> sinh viên
+              </div>
+              <div className="row">
+                <label className="form-hint" htmlFor="mgr-stu-sort">
+                  Sắp xếp:
+                </label>
+                <select
+                  id="mgr-stu-sort"
+                  className="select"
+                  style={{ width: 'auto', padding: '0.35rem 0.6rem' }}
+                  value={studentSort}
+                  onChange={(e) => updateStudentParams({ sort: e.target.value, page: 1 })}
+                >
+                  <option value="newest">Mới nhất</option>
+                  <option value="oldest">Cũ nhất</option>
+                </select>
+              </div>
+            </div>
+          </form>
 
           {loading ? (
             <div className="empty-state">Đang tải danh sách sinh viên...</div>
           ) : students.length === 0 ? (
-            <div className="empty-state">Không tìm thấy tài khoản sinh viên phù hợp.</div>
+            <div className="empty-state">Không tìm thấy tài khoản sinh viên phù hợp với bộ lọc hiện tại.</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
               {students.map((st) => (
@@ -218,7 +391,6 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
                     <div>
                       <strong>{st.fullName}</strong>{' '}
                       <span className="form-hint">• MSV: {st.studentId}</span>
-                      {st.username && <span className="form-hint"> • @{st.username}</span>}
                     </div>
                     <span className={`badge ${st.isLocked ? 'badge-rejected' : 'badge-approved'}`}>
                       {st.isLocked ? 'Đang bị khóa' : 'Đang hoạt động'}
@@ -321,6 +493,31 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
                   </div>
                 </div>
               ))}
+
+              {studentPagination.totalPages > 1 && (
+                <div className="row-between card-cream" style={{ padding: '0.65rem 0.9rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={studentPagination.page <= 1}
+                    onClick={() => updateStudentParams({ page: studentPagination.page - 1 })}
+                  >
+                    Trang trước
+                  </button>
+                  <span className="form-hint">
+                    Trang <strong>{studentPagination.page}</strong> /{' '}
+                    <strong>{studentPagination.totalPages}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={studentPagination.page >= studentPagination.totalPages}
+                    onClick={() => updateStudentParams({ page: studentPagination.page + 1 })}
+                  >
+                    Trang sau
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

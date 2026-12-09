@@ -3,6 +3,7 @@ import type { AppContextEnv, PricingRule } from '../types';
 import { requireManager } from '../lib/auth';
 import { generateId } from '../lib/crypto';
 import { issueResetCodeForUser } from '../lib/reset-code';
+import { normalizeVietnameseText } from '../lib/card-matcher';
 import { moderationDecisionSchema, updateReportStatusSchema } from '../lib/validation';
 
 export const managerRoutes = new Hono<AppContextEnv>();
@@ -287,19 +288,73 @@ managerRoutes.patch('/reports/:id', async (c) => {
 managerRoutes.get('/students', async (c) => {
   const q = c.req.query('q')?.trim() || '';
   const status = c.req.query('status') || 'all';
+  const className = c.req.query('className') || 'all';
+  const majorName = c.req.query('majorName') || 'all';
+  const fromDate = c.req.query('from')?.trim() || '';
+  const toDate = c.req.query('to')?.trim() || '';
+  const sort = c.req.query('sort') === 'oldest' ? 'ASC' : 'DESC';
+  const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
+  const pageSize = Math.min(50, Math.max(1, parseInt(c.req.query('pageSize') || '10', 10) || 10));
 
-  const where: string[] = ["u.role = 'student'"];
+  // Thống kê tổng toàn hệ thống & danh sách lớp/ngành hiện có
+  const [statsRows, classFacetRows, majorFacetRows] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT is_locked, COUNT(*) AS cnt
+       FROM users
+       WHERE role = 'student' AND is_demo = 0
+       GROUP BY is_locked`
+    ).all<{ is_locked: number; cnt: number }>(),
+    c.env.DB.prepare(
+      `SELECT DISTINCT TRIM(class_name) AS val
+       FROM users
+       WHERE role = 'student' AND is_demo = 0 AND class_name IS NOT NULL AND TRIM(class_name) != ''
+       ORDER BY val ASC`
+    ).all<{ val: string }>(),
+    c.env.DB.prepare(
+      `SELECT DISTINCT TRIM(major_name) AS val
+       FROM users
+       WHERE role = 'student' AND is_demo = 0 AND major_name IS NOT NULL AND TRIM(major_name) != ''
+       ORDER BY val ASC`
+    ).all<{ val: string }>(),
+  ]);
+
+  const stats = { total: 0, active: 0, locked: 0 };
+  for (const r of statsRows.results || []) {
+    stats.total += r.cnt;
+    if (r.is_locked === 1) stats.locked += r.cnt;
+    else stats.active += r.cnt;
+  }
+
+  const where: string[] = ["u.role = 'student'", 'u.is_demo = 0'];
   const binds: unknown[] = [];
 
-  if (q) {
-    where.push('(u.full_name LIKE ? OR u.student_id LIKE ? OR COALESCE(u.username, \'\') LIKE ?)');
-    const like = `%${q}%`;
-    binds.push(like, like, like);
-  }
   if (status === 'active') {
     where.push('u.is_locked = 0');
   } else if (status === 'locked') {
     where.push('u.is_locked = 1');
+  }
+
+  if (className === '__unset__') {
+    where.push("(u.class_name IS NULL OR TRIM(u.class_name) = '')");
+  } else if (className && className !== 'all') {
+    where.push('TRIM(u.class_name) = ?');
+    binds.push(className);
+  }
+
+  if (majorName === '__unset__') {
+    where.push("(u.major_name IS NULL OR TRIM(u.major_name) = '')");
+  } else if (majorName && majorName !== 'all') {
+    where.push('TRIM(u.major_name) = ?');
+    binds.push(majorName);
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) {
+    where.push('u.created_at >= ?');
+    binds.push(`${fromDate}T00:00:00.000Z`);
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(toDate)) {
+    where.push('u.created_at <= ?');
+    binds.push(`${toDate}T23:59:59.999Z`);
   }
 
   const res = await c.env.DB.prepare(
@@ -311,8 +366,7 @@ managerRoutes.get('/students', async (c) => {
      FROM users u
      LEFT JOIN users lb ON lb.id = u.locked_by
      WHERE ${where.join(' AND ')}
-     ORDER BY u.created_at DESC
-     LIMIT 100`
+     ORDER BY u.created_at ${sort}`
   )
     .bind(...binds)
     .all<{
@@ -335,8 +389,37 @@ managerRoutes.get('/students', async (c) => {
       listing_count: number;
     }>();
 
+  const allFilteredRows = res.results || [];
+  const normQ = q ? normalizeVietnameseText(q) : '';
+  const rawQ = q.toLowerCase();
+
+  const matchedRows = q
+    ? allFilteredRows.filter((r) => {
+        const nameNorm = normalizeVietnameseText(r.full_name);
+        const sid = r.student_id.toLowerCase();
+        return (normQ && nameNorm.includes(normQ)) || sid.includes(rawQ);
+      })
+    : allFilteredRows;
+
+  const filteredTotal = matchedRows.length;
+  const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const offset = (safePage - 1) * pageSize;
+  const pagedRows = matchedRows.slice(offset, offset + pageSize);
+
   return c.json({
-    students: (res.results || []).map((r) => ({
+    stats,
+    facets: {
+      classes: (classFacetRows.results || []).map((r) => r.val),
+      majors: (majorFacetRows.results || []).map((r) => r.val),
+    },
+    pagination: {
+      page: safePage,
+      pageSize,
+      filteredTotal,
+      totalPages,
+    },
+    students: pagedRows.map((r) => ({
       id: r.id,
       studentId: r.student_id,
       username: r.username,

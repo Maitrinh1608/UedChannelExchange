@@ -102,7 +102,7 @@ authRoutes.post('/register', async (c) => {
     throw err;
   }
 
-  await createSession(c, id);
+  await createSession(c, id, 'student');
 
   return c.json(
     {
@@ -196,7 +196,7 @@ authRoutes.post('/login', async (c) => {
   }
 
   await clearFailedLogins(c, identifier);
-  await createSession(c, userRow.id);
+  await createSession(c, userRow.id, userRow.role);
 
   return c.json({
     user: {

@@ -899,4 +899,118 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     expect(mgrUser.fullName).toBe('Quản lý KTX Đã Đổi Tên');
     expect(mgrUser.studentId).toBe('mgr-quan-ly-ktx-ued');
   });
+
+  it('10. Admin/Manager session policy (session cookie, 30m idle, 8h max, logout revocation) & Admin Overview API', async () => {
+    // Student login sets Max-Age=1209600; Admin login sets session cookie (no Max-Age)
+    const stuLogin = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: '0001202601', password: 'NewPassword123!' },
+    });
+    expect(stuLogin.headers.get('set-cookie')).toContain('Max-Age=1209600');
+
+    const admLogin = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: 'ADMIN01', password: 'AdminTestPass@2026' },
+    });
+    const admSetCookie = admLogin.headers.get('set-cookie') || '';
+    expect(admSetCookie).not.toContain('Max-Age=');
+    const freshAdminCookie = extractCookie(admLogin);
+
+    const mgrLoginForOverview = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: 'mgr-quan-ly-ktx-ued', password: 'MgrNewPass@2026' },
+    });
+    const freshMgrCookieForOv = extractCookie(mgrLoginForOverview);
+
+    // Admin overview works for admin and blocks manager/student (403)
+    expect((await req('/api/admin/overview?range=7d', { cookie: studentACookie })).status).toBe(403);
+    expect((await req('/api/admin/overview?range=7d', { cookie: freshMgrCookieForOv })).status).toBe(403);
+    const ovRes = await req('/api/admin/overview?range=7d', { cookie: freshAdminCookie });
+    expect(ovRes.status).toBe(200);
+    const ov = (await ovRes.json()) as {
+      students: { total: number; active: number; locked: number };
+      managers: { total: number };
+      listings: { total: number };
+      reports: { total: number };
+      series: Array<{ date: string; newListings: number; newStudents: number }>;
+    };
+    expect(ov.students.total).toBe(3);
+    expect(ov.managers.total).toBeGreaterThanOrEqual(2);
+    expect(ov.series.length).toBe(7);
+
+    // Passive /api/auth/me does NOT extend last_active_at
+    const beforeMe = sqlite
+      .prepare("SELECT id, last_active_at FROM sessions WHERE user_id = 'admin-1' ORDER BY created_at DESC LIMIT 1")
+      .get() as { id: string; last_active_at: string };
+    await req('/api/auth/me', { cookie: freshAdminCookie });
+    const afterMe = sqlite
+      .prepare('SELECT last_active_at FROM sessions WHERE id = ?')
+      .get(beforeMe.id) as { last_active_at: string };
+    expect(afterMe.last_active_at).toBe(beforeMe.last_active_at);
+
+    // Simulate 31 minutes idle -> session is expired & deleted
+    const past31m = new Date(Date.now() - 31 * 60 * 1000).toISOString();
+    sqlite.prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?').run(past31m, beforeMe.id);
+    const meIdle = (await (await req('/api/auth/me', { cookie: freshAdminCookie })).json()) as { user: unknown };
+    expect(meIdle.user).toBeNull();
+    expect((await req('/api/admin/overview', { cookie: freshAdminCookie })).status).toBe(401);
+
+    // Logout revokes session on server
+    const admLogin2 = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: 'ADMIN01', password: 'AdminTestPass@2026' },
+    });
+    const cookie2 = extractCookie(admLogin2);
+    const outRes = await req('/api/auth/logout', { method: 'POST', cookie: cookie2 });
+    expect(outRes.status).toBe(200);
+    expect((await req('/api/admin/overview', { cookie: cookie2 })).status).toBe(401);
+  });
+
+  it('11. Manager Students stats, accent-insensitive Vietnamese search, combined filters, & pagination', async () => {
+    const mgrLogin = await req('/api/auth/login', {
+      method: 'POST',
+      json: { studentId: 'mgr-quan-ly-ktx-ued', password: 'MgrNewPass@2026' },
+    });
+    const freshMgrCookie = extractCookie(mgrLogin);
+
+    // Unaccented search 'nguyen minh anh' finds 'Nguyễn Minh Anh'
+    const resUnaccented = (await (
+      await req('/api/manager/students?q=nguyen%20minh%20anh', { cookie: freshMgrCookie })
+    ).json()) as {
+      stats: { total: number; active: number; locked: number };
+      pagination: { filteredTotal: number };
+      students: Array<{ studentId: string; fullName: string }>;
+    };
+    expect(resUnaccented.stats.total).toBe(3);
+    expect(resUnaccented.pagination.filteredTotal).toBe(1);
+    expect(resUnaccented.students[0].studentId).toBe('0001202601');
+
+    // Filter by className=__unset__ returns Student B & C (2 students), while stats.total stays 3
+    const resUnset = (await (
+      await req('/api/manager/students?className=__unset__&pageSize=1&page=2&sort=oldest', {
+        cookie: freshMgrCookie,
+      })
+    ).json()) as {
+      stats: { total: number };
+      pagination: { page: number; totalPages: number; filteredTotal: number };
+      students: Array<{ studentId: string }>;
+    };
+    expect(resUnset.stats.total).toBe(3);
+    expect(resUnset.pagination.filteredTotal).toBe(2);
+    expect(resUnset.pagination.totalPages).toBe(2);
+    expect(resUnset.pagination.page).toBe(2);
+    expect(resUnset.students.length).toBe(1);
+
+    // Empty result when combining mismatched filters
+    const resEmpty = (await (
+      await req('/api/manager/students?q=khongtontai&status=locked', { cookie: freshMgrCookie })
+    ).json()) as {
+      stats: { total: number };
+      pagination: { filteredTotal: number };
+      students: unknown[];
+    };
+    expect(resEmpty.stats.total).toBe(3);
+    expect(resEmpty.pagination.filteredTotal).toBe(0);
+    expect(resEmpty.students.length).toBe(0);
+  });
 });

@@ -95,6 +95,23 @@ export interface StudentAccount {
   createdAt: string;
 }
 
+export interface ManagerStudentsResponse {
+  stats: { total: number; active: number; locked: number };
+  facets: { classes: string[]; majors: string[] };
+  pagination: { page: number; pageSize: number; filteredTotal: number; totalPages: number };
+  students: StudentAccount[];
+}
+
+export interface AdminOverviewData {
+  students: { total: number; active: number; locked: number };
+  managers: { total: number; active: number; locked: number };
+  listings: { total: number; pending: number; approved: number; rejected: number };
+  reports: { total: number; pending: number; inProgress: number; resolved: number; unresolved: number };
+  range: { mode: '7d' | '30d' | 'custom'; from: string; to: string; days: number };
+  periodTotals: { newListings: number; newStudents: number };
+  series: Array<{ date: string; newListings: number; newStudents: number }>;
+}
+
 export interface AttachmentItem {
   id: string;
   fileName: string;
@@ -357,11 +374,22 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ status, resolutionNote }),
     }),
-  managerGetStudents: (q: string, status: string) => {
+  managerGetStudents: (params: {
+    q?: string;
+    status?: string;
+    className?: string;
+    majorName?: string;
+    from?: string;
+    to?: string;
+    sort?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
     const qs = new URLSearchParams();
-    if (q) qs.set('q', q);
-    if (status) qs.set('status', status);
-    return request<{ students: StudentAccount[] }>(`/manager/students?${qs.toString()}`);
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== '') qs.set(k, String(v));
+    }
+    return request<ManagerStudentsResponse>(`/manager/students?${qs.toString()}`);
   },
   managerLockStudent: (id: string, locked: boolean, reason?: string) =>
     request<{ ok: boolean; message: string }>(`/manager/students/${id}/lock`, {
@@ -374,6 +402,12 @@ export const api = {
       { method: 'POST' }
     ),
 
+  adminGetOverview: (params: { range: string; from?: string; to?: string }) => {
+    const qs = new URLSearchParams({ range: params.range });
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    return request<AdminOverviewData>(`/admin/overview?${qs.toString()}`);
+  },
   adminGetListingTypes: () => request<{ listingTypes: ListingTypeConfig[] }>('/admin/listing-types'),
   adminCreateListingType: (payload: {
     displayName: string;

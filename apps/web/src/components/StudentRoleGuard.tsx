@@ -4,7 +4,7 @@ import type { User } from '../lib/api';
 export function StudentRoleNotice({ user }: { user: User }) {
   const portal =
     user.role === 'admin'
-      ? { to: '/admin/listing-types', label: 'Đi tới trang Quản trị (Admin)' }
+      ? { to: '/admin/overview', label: 'Đi tới trang Quản trị (Admin)' }
       : { to: '/manager/listings', label: 'Đi tới trang Quản lý (Manager)' };
 
   return (

@@ -68,7 +68,7 @@ export function ManagementShell({
   if (user.role !== requiredRole) {
     const homePortal =
       user.role === 'admin'
-        ? { to: '/admin/listing-types', label: 'Đi tới trang Quản trị (Admin)' }
+        ? { to: '/admin/overview', label: 'Đi tới trang Quản trị (Admin)' }
         : user.role === 'manager'
           ? { to: '/manager/listings', label: 'Đi tới trang Quản lý (Manager)' }
           : null;

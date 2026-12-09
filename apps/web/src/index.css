@@ -545,6 +545,91 @@ textarea {
   margin-top: 0.5rem;
 }
 
+/* Dashboard KPI & Chart */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.kpi-card {
+  background: var(--white);
+  border: 1px solid var(--cream-200);
+  border-radius: var(--radius);
+  padding: 0.95rem 1rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.kpi-label {
+  font-size: 0.82rem;
+  color: var(--ink-500);
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.kpi-value {
+  font-size: 1.55rem;
+  font-weight: 800;
+  color: var(--green-900);
+  line-height: 1.2;
+}
+
+.kpi-sub {
+  font-size: 0.82rem;
+  color: var(--ink-700);
+  margin-top: 0.35rem;
+}
+
+.chart-scroll {
+  overflow-x: auto;
+  padding-bottom: 0.35rem;
+}
+
+.chart-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.45rem;
+  min-height: 170px;
+  padding-top: 0.75rem;
+  border-bottom: 1px solid var(--cream-300);
+}
+
+.chart-day {
+  flex: 1 0 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.chart-pair {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 130px;
+}
+
+.chart-bar {
+  width: 12px;
+  border-radius: 4px 4px 0 0;
+  min-height: 2px;
+}
+
+.chart-bar.listings {
+  background: var(--green-800);
+}
+
+.chart-bar.students {
+  background: #d97706;
+}
+
+.chart-day-label {
+  font-size: 0.72rem;
+  color: var(--ink-500);
+  white-space: nowrap;
+}
+
 /* Cards & Surfaces */
 .card {
   background: var(--white);

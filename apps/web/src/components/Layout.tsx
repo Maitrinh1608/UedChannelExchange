@@ -176,44 +176,72 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   )}
                 </div>
               </>
-            ) : user.role === 'manager' ? (
-              <>
-                <NavLink
-                  to="/manager/listings"
-                  className={({ isActive }) => `nav-link primary-cta${isActive ? ' active' : ''}`}
-                >
-                  <ShieldCheck size={16} />
-                  <span>Quản lý</span>
-                </NavLink>
-                <button
-                  type="button"
-                  className="nav-link"
-                  onClick={handleLogout}
-                  title={`Đăng xuất (${user.fullName})`}
-                >
-                  <LogOut size={16} />
-                  <span>Đăng xuất</span>
-                </button>
-              </>
             ) : (
-              <>
-                <NavLink
-                  to="/admin/listing-types"
-                  className={({ isActive }) => `nav-link primary-cta${isActive ? ' active' : ''}`}
-                >
-                  <Settings size={16} />
-                  <span>Quản trị</span>
-                </NavLink>
+              <div className="account-menu-wrap" ref={menuRef}>
                 <button
                   type="button"
-                  className="nav-link"
-                  onClick={handleLogout}
-                  title={`Đăng xuất (${user.fullName})`}
+                  className="nav-link account-trigger"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  onClick={() => setMenuOpen((prev) => !prev)}
                 >
-                  <LogOut size={16} />
-                  <span>Đăng xuất</span>
+                  {user.avatarUrl && !avatarFailed ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.fullName}
+                      className="nav-avatar"
+                      onError={() => setAvatarFailed(true)}
+                    />
+                  ) : (
+                    <span className="nav-avatar-fallback" aria-hidden="true">
+                      {initialChar}
+                    </span>
+                  )}
+                  <span className="account-name">{user.fullName}</span>
+                  <ChevronDown size={15} />
                 </button>
-              </>
+
+                {menuOpen && (
+                  <div className="account-dropdown" role="menu">
+                    <div className="account-dropdown-header">
+                      <div>{user.fullName}</div>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 500, color: '#5c6b7d', marginTop: 2 }}>
+                        Vai trò: {user.role === 'admin' ? 'Admin' : 'Manager'}
+                      </div>
+                    </div>
+                    {user.role === 'manager' ? (
+                      <Link
+                        to="/manager/listings"
+                        role="menuitem"
+                        className="account-dropdown-item"
+                        onClick={() => setMenuOpen(false)}
+                      >
+                        <ShieldCheck size={15} />
+                        <span>Khu vực Quản lý</span>
+                      </Link>
+                    ) : (
+                      <Link
+                        to="/admin/overview"
+                        role="menuitem"
+                        className="account-dropdown-item"
+                        onClick={() => setMenuOpen(false)}
+                      >
+                        <Settings size={15} />
+                        <span>Khu vực Quản trị</span>
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="account-dropdown-item danger"
+                      onClick={handleLogout}
+                    >
+                      <LogOut size={15} />
+                      <span>Đăng xuất</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </nav>
         </div>
@@ -284,7 +312,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   </li>
                 ) : (
                   <li>
-                    <Link to="/admin/listing-types">Khu vực Quản trị</Link>
+                    <Link to="/admin/overview">Khu vực Quản trị</Link>
                   </li>
                 )}
               </ul>
