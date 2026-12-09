@@ -21,7 +21,7 @@ SUPABASE_LISTING_BUCKET = "ued-listing-images"
 SUPABASE_EVIDENCE_BUCKET = "ued-report-evidence"
 EMAIL_PROVIDER = "gmail"
 EMAIL_DOMAIN = "ued.udn.vn"
-EMAIL_VERIFICATION_ENABLED = "false"
+EMAIL_VERIFICATION_ENABLED = "true"
 EMAIL_DAILY_QUOTA = "90"
 
 [triggers]
