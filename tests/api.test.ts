@@ -1807,4 +1807,142 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     expect(twentyFirstUpload.status).toBe(429);
     expect(twentyFirstUpload.headers.get('retry-after')).toBeTruthy();
   });
+
+  it('17. Gmail API provider (EMAIL_PROVIDER=gmail): OAuth2 refresh_token, UTF-8 MIME base64url, and config guard', async () => {
+    const kv = new Map<string, { val: string; expMs: number | null }>();
+    const lists = new Map<string, string[]>();
+    setRedisTestRunner({
+      async exec(commands: unknown[][]) {
+        return commands.map((cmd) => {
+          const op = String(cmd[0]).toUpperCase();
+          if (op === 'PING') return 'PONG';
+          if (op === 'EVAL') {
+            const script = String(cmd[1]);
+            const key = String(cmd[3]);
+            const arg1 = String(cmd[4]);
+            if (script.includes('INCR')) {
+              const now = Date.now();
+              const cur = kv.get(key);
+              if (!cur || (cur.expMs !== null && cur.expMs <= now)) {
+                kv.set(key, { val: '1', expMs: now + Number(arg1) * 1000 });
+                return [1, Number(arg1)];
+              }
+              const next = (Number(cur.val) || 0) + 1;
+              kv.set(key, { val: String(next), expMs: cur.expMs });
+              return [next, Number(arg1)];
+            }
+            const cur = kv.get(key);
+            if (cur && cur.val === arg1) {
+              kv.delete(key);
+              return 1;
+            }
+            return 0;
+          }
+          if (op === 'GET') {
+            const cur = kv.get(String(cmd[1]));
+            return cur && (cur.expMs === null || cur.expMs > Date.now()) ? cur.val : null;
+          }
+          if (op === 'TTL') return 60;
+          if (op === 'DEL') {
+            kv.delete(String(cmd[1]));
+            return 1;
+          }
+          if (op === 'LPUSH') {
+            const arr = lists.get(String(cmd[1])) || [];
+            arr.unshift(String(cmd[2]));
+            lists.set(String(cmd[1]), arr);
+            return arr.length;
+          }
+          if (op === 'RPOP') {
+            const arr = lists.get(String(cmd[1])) || [];
+            return arr.pop() ?? null;
+          }
+          if (op === 'SET') {
+            const k = String(cmd[1]);
+            const cur = kv.get(k);
+            if (cur && (cur.expMs === null || cur.expMs > Date.now())) return null;
+            kv.set(k, { val: String(cmd[2]), expMs: Date.now() + Number(cmd[5] || 30000) });
+            return 'OK';
+          }
+          return null;
+        });
+      },
+    });
+
+    // If EMAIL_VERIFICATION_ENABLED='true' & EMAIL_PROVIDER='gmail' WITHOUT OAuth secrets, email stays safely disabled
+    env.EMAIL_VERIFICATION_ENABLED = 'true';
+    env.EMAIL_PROVIDER = 'gmail';
+    env.EMAIL_FROM = '';
+    const healthMissing = (await (await req('/api/health')).json()) as {
+      emailProvider: string;
+      emailProviderConfigured: boolean;
+      emailVerificationEnabled: boolean;
+    };
+    expect(healthMissing.emailProvider).toBe('gmail');
+    expect(healthMissing.emailProviderConfigured).toBe(false);
+    expect(healthMissing.emailVerificationEnabled).toBe(false);
+
+    // Provide mock Gmail credentials & mock globalThis.fetch for OAuth2 + Gmail API
+    env.EMAIL_FROM = 'sender.test@gmail.com';
+    env.GMAIL_CLIENT_ID = 'mock-client-id.apps.googleusercontent.com';
+    env.GMAIL_CLIENT_SECRET = 'mock-client-secret';
+    env.GMAIL_REFRESH_TOKEN = 'mock-refresh-token';
+    env.REGISTRATION_OTP_SECRET = 'test-reg-otp-secret';
+    env.QUEUE_ENCRYPTION_KEY = 'test-queue-aes-secret';
+
+    const origFetch = globalThis.fetch;
+    let capturedRawMime = '';
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === 'https://oauth2.googleapis.com/token') {
+        expect(String(init?.body || '')).toContain('grant_type=refresh_token');
+        expect(String(init?.body || '')).toContain('refresh_token=mock-refresh-token');
+        return new Response(JSON.stringify({ access_token: 'mock-access-tok-123' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') {
+        const authHeader = new Headers(init?.headers).get('Authorization');
+        expect(authHeader).toBe('Bearer mock-access-tok-123');
+        const payload = JSON.parse(String(init?.body || '{}')) as { raw?: string };
+        const b64 = (payload.raw || '').replace(/-/g, '+').replace(/_/g, '/');
+        capturedRawMime = Buffer.from(b64, 'base64').toString('utf8');
+        return new Response(JSON.stringify({ id: 'gmail-msg-999' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const sendRes = await req('/api/auth/register/email-code', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '10.6.6.1' },
+        json: { studentId: '0008887771' },
+      });
+      expect(sendRes.status).toBe(202);
+      const sendData = (await sendRes.json()) as { jobId: string; status: string };
+      expect(sendData.status).toBe('accepted');
+
+      expect(capturedRawMime).toContain('From: UedChannelExchange <sender.test@gmail.com>');
+      expect(capturedRawMime).toContain('To: 0008887771@ued.udn.vn');
+      expect(capturedRawMime).toContain('Subject: =?UTF-8?B?');
+
+      const job = sqlite
+        .prepare('SELECT status, provider_message_id FROM background_jobs WHERE id = ?')
+        .get(sendData.jobId) as { status: string; provider_message_id: string };
+      expect(job.status).toBe('accepted');
+      expect(job.provider_message_id).toBe('gmail-msg-999');
+    } finally {
+      globalThis.fetch = origFetch;
+      setRedisTestRunner(null);
+      env.EMAIL_VERIFICATION_ENABLED = 'false';
+      env.EMAIL_FROM = '';
+      env.GMAIL_CLIENT_ID = '';
+      env.GMAIL_CLIENT_SECRET = '';
+      env.GMAIL_REFRESH_TOKEN = '';
+    }
+  });
 });

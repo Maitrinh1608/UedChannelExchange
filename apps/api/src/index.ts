@@ -10,7 +10,7 @@ import { managerRoutes } from './routes/manager/manager';
 import { adminRoutes } from './routes/admin/admin';
 import { isSupabaseConfigured } from './lib/storage';
 import { isRedisConfigured, redisPing } from './lib/redis';
-import { getEmailDomain, isEmailVerificationEnabled } from './lib/email-provider';
+import { getEmailDomain, getEmailProvider, isEmailProviderConfigured, isEmailVerificationEnabled } from './lib/email-provider';
 import { processBackgroundJobs } from './lib/background-jobs';
 
 function isOriginAllowed(
@@ -106,6 +106,8 @@ export function createApp() {
           : 'unconfigured',
       redisConfigured: redisCfg,
       redisReachable: redisOk,
+      emailProvider: getEmailProvider(c.env),
+      emailProviderConfigured: isEmailProviderConfigured(c.env),
       emailVerificationEnabled: isEmailVerificationEnabled(c.env),
       emailDomain: getEmailDomain(c.env),
     });

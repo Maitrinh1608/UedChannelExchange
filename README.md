@@ -129,7 +129,8 @@ Dự án **Supabase Free** có thể bị tự động tạm dừng (*paused*) s
 - **Hàng chờ & Outbox**: Mã xác nhận đăng ký email trường (`<mã sinh viên>@ued.udn.vn`) được lưu vào bảng D1 `background_jobs` (mã hóa AES-GCM bằng `QUEUE_ENCRYPTION_KEY`) và đẩy vào hàng chờ Upstash Redis (`LPUSH`). Consumer chạy qua Cloudflare Cron Trigger (`* * * * *`) và `executionCtx.waitUntil`, dùng khóa phân tán Redis + kiểm tra `revoked_at` / `expires_at` trước khi gửi.
 - **Khóa bí mật Cloudflare Secrets cần thiết khi bật email trường**:
   - `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN` (Upstash Redis Free)
-  - `RESEND_API_KEY` & `EMAIL_FROM` (đã xác minh tên miền gửi trên Resend Free)
+  - Khi dùng Gmail API (`EMAIL_PROVIDER=gmail`, scope `https://www.googleapis.com/auth/gmail.send`): `EMAIL_FROM`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`
+  - (Tuỳ chọn thay thế nếu dùng Resend: `RESEND_API_KEY` & `EMAIL_FROM`)
   - `REGISTRATION_OTP_SECRET`, `QUEUE_ENCRYPTION_KEY`, `RESET_CODE_SECRET`, `CRON_SECRET`
-- **Bật / tắt xác nhận email trường**: đặt biến `EMAIL_VERIFICATION_ENABLED = "true"` (hoặc `"false"` để tắt) trong `wrangler.toml` / Secrets. Chỉ bật `"true"` sau khi đã xác minh miền gửi và gửi thử thành công; khi tắt, luồng **Đối chiếu thẻ sinh viên (OCR trên trình duyệt)** vẫn hoạt động độc lập.
+- **Bật / tắt xác nhận email trường**: đặt biến `EMAIL_VERIFICATION_ENABLED = "true"` (hoặc `"false"` để tắt) trong `wrangler.toml` / Secrets. Chỉ bật `"true"` sau khi đã cấp quyền Gmail OAuth / xác minh kênh gửi và gửi thử thành công; khi tắt, luồng **Đối chiếu thẻ sinh viên (OCR trên trình duyệt)** vẫn hoạt động độc lập.
 - **Rate limit & bảo mật**: áp dụng bộ đếm nguyên tử có TTL trên Redis (dự phòng bằng bảng `rate_limits` trên D1 khi Redis gián đoạn), trả HTTP `429` kèm `Retry-After`. Kiểm tra CSRF/Origin cho các API ghi và cấu hình CSP trong `apps/web/public/_headers` tương thích với PDF.js và Tesseract.js.

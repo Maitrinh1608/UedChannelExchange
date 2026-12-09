@@ -15,10 +15,14 @@ export interface Env {
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
   RESEND_API_KEY?: string;
+  EMAIL_PROVIDER?: string;
   EMAIL_FROM?: string;
   EMAIL_DOMAIN?: string;
   EMAIL_VERIFICATION_ENABLED?: string;
   EMAIL_DAILY_QUOTA?: string;
+  GMAIL_CLIENT_ID?: string;
+  GMAIL_CLIENT_SECRET?: string;
+  GMAIL_REFRESH_TOKEN?: string;
   ALLOWED_ORIGINS?: string;
   CRON_SECRET?: string;
 }

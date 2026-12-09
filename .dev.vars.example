@@ -17,10 +17,14 @@ LOCAL_STORAGE_FALLBACK=true
 UPSTASH_REDIS_REST_URL=https://your-upstash-endpoint.upstash.io
 UPSTASH_REDIS_REST_TOKEN=your-upstash-rest-token
 
-# Dịch vụ gửi email (Resend Free) - chỉ bật sau khi xác minh tên miền gửi
+# Dịch vụ gửi email (Gmail API OAuth2 scope gmail.send hoặc Resend Free)
 EMAIL_VERIFICATION_ENABLED=false
+EMAIL_PROVIDER=gmail
+EMAIL_FROM=your-gmail@gmail.com
+GMAIL_CLIENT_ID=your-google-oauth-client-id.apps.googleusercontent.com
+GMAIL_CLIENT_SECRET=your-google-oauth-client-secret
+GMAIL_REFRESH_TOKEN=your-google-oauth-refresh-token
 RESEND_API_KEY=re_your_resend_api_key
-EMAIL_FROM=UedChannelExchange <no-reply@your-verified-domain.example>
 EMAIL_DOMAIN=ued.udn.vn
 EMAIL_DAILY_QUOTA=90
 
