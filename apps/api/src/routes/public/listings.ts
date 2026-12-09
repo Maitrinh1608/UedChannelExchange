@@ -656,6 +656,16 @@ listingRoutes.patch('/listings/:id/fulfillment', requireAuth, async (c) => {
 
 listingRoutes.delete('/listings/:id', requireAuth, async (c) => {
   const user = c.get('user')!;
+  const limited = await enforceRateRules(c, [
+    {
+      key: `limit:listing:write:${user.id}`,
+      limit: RATE_LIMIT_POLICIES.WRITE_GENERAL_15M_MAX,
+      windowSeconds: 15 * 60,
+      message: 'Bạn thao tác xóa bài quá nhanh. Vui lòng thử lại sau ít phút.',
+    },
+  ]);
+  if (limited) return limited;
+
   const id = c.req.param('id');
 
   const existing = await c.env.DB.prepare('SELECT id, author_id FROM listings WHERE id = ?')

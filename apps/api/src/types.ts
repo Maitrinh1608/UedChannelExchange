@@ -25,6 +25,7 @@ export interface Env {
   GMAIL_REFRESH_TOKEN?: string;
   ALLOWED_ORIGINS?: string;
   CRON_SECRET?: string;
+  LEGACY_STUDENT_RESET_ENABLED?: string;
 }
 
 export interface AuthUser {

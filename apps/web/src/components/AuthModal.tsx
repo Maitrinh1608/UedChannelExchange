@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Eye, EyeOff, KeyRound, Mail, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, KeyRound, Mail, X } from 'lucide-react';
 import { api, type User } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { CardVerifier } from './CardVerifier';
-import type { CardMatchResult } from '../lib/cardOcr';
 
 type ModalView = 'login' | 'register' | 'forgot-verify' | 'forgot-confirm';
+type ForgotMode = 'student' | 'manager';
+
+const STUDENT_ID_RE = /^[0-9]{6,20}$/;
+const PHONE_RE = /^[0-9+\s.-]{8,16}$/;
+const OTP_RE = /^\d{6}$/;
 
 export function AuthModal() {
   const {
@@ -23,7 +26,7 @@ export function AuthModal() {
 
   const [view, setView] = useState<ModalView>(authModalTab);
   const [supportContact, setSupportContact] = useState('');
-  const [emailVerificationEnabled, setEmailVerificationEnabled] = useState(false);
+  const [emailVerificationEnabled, setEmailVerificationEnabled] = useState(true);
   const [emailDailyQuotaReached, setEmailDailyQuotaReached] = useState(false);
   const [emailDomain, setEmailDomain] = useState('ued.udn.vn');
 
@@ -35,24 +38,23 @@ export function AuthModal() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginSuccess, setLoginSuccess] = useState<string | null>(null);
 
-  // Register form state (preserved across failed submits / OCR updates)
+  // Register form state (email trường UED)
   const [fullName, setFullName] = useState('');
   const [studentId, setStudentId] = useState('');
   const [className, setClassName] = useState('');
   const [majorName, setMajorName] = useState('');
   const [phone, setPhone] = useState('');
   const [hasZalo, setHasZalo] = useState(false);
-  const [email, setEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showRegPw, setShowRegPw] = useState(false);
   const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [regSubmitting, setRegSubmitting] = useState(false);
   const [regError, setRegError] = useState<string | null>(null);
+  const [regFieldErrors, setRegFieldErrors] = useState<Record<string, string>>({});
   const [verifiedBanner, setVerifiedBanner] = useState<string | null>(null);
 
-  // Dual verification state for registration
-  const [verificationMethod, setVerificationMethod] = useState<'card' | 'email'>('card');
+  // Register email OTP queue state
   const [emailOtpCode, setEmailOtpCode] = useState('');
   const [sendingEmailOtp, setSendingEmailOtp] = useState(false);
   const [emailJobId, setEmailJobId] = useState<string | null>(null);
@@ -60,19 +62,31 @@ export function AuthModal() {
   const [emailJobMessage, setEmailJobMessage] = useState<string | null>(null);
   const [emailCooldownSec, setEmailCooldownSec] = useState(0);
 
-  // Forgot password state
+  // Forgot password state (student via email, manager via Admin code)
+  const [forgotMode, setForgotMode] = useState<ForgotMode>('student');
+  const [forgotStudentId, setForgotStudentId] = useState('');
+  const [forgotOtpCode, setForgotOtpCode] = useState('');
+  const [sendingForgotOtp, setSendingForgotOtp] = useState(false);
+  const [forgotJobId, setForgotJobId] = useState<string | null>(null);
+  const [forgotJobStatus, setForgotJobStatus] = useState<string | null>(null);
+  const [forgotJobMessage, setForgotJobMessage] = useState<string | null>(null);
+  const [forgotCooldownSec, setForgotCooldownSec] = useState(0);
+
   const [resetIdentifier, setResetIdentifier] = useState('');
   const [resetCode, setResetCode] = useState('');
   const [resetToken, setResetToken] = useState('');
+  const [resetTokenMode, setResetTokenMode] = useState<ForgotMode>('student');
   const [resetNewPw, setResetNewPw] = useState('');
   const [resetConfirmPw, setResetConfirmPw] = useState('');
   const [showResetNewPw, setShowResetNewPw] = useState(false);
   const [showResetConfirmPw, setShowResetConfirmPw] = useState(false);
   const [resetSubmitting, setResetSubmitting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
+  const [resetFieldErrors, setResetFieldErrors] = useState<Record<string, string>>({});
 
   const loginInputRef = useRef<HTMLInputElement>(null);
   const regNameInputRef = useRef<HTMLInputElement>(null);
+  const forgotStudentIdInputRef = useRef<HTMLInputElement>(null);
   const resetIdInputRef = useRef<HTMLInputElement>(null);
   const resetNewPwInputRef = useRef<HTMLInputElement>(null);
 
@@ -84,16 +98,17 @@ export function AuthModal() {
     }
   }, [location.pathname, closeAuthModal, navigate]);
 
-  // Đồng bộ view khi prop tab từ context thay đổi (chỉ khi mở modal hoặc bấm tab)
+  // Đồng bộ tab chỉ khi mở modal hoặc đổi tab
   useEffect(() => {
     if (authModalOpen) {
       setView(authModalTab);
       setLoginSuccess(null);
       setResetError(null);
+      setResetFieldErrors({});
     }
   }, [authModalOpen, authModalTab]);
 
-  // Lắng nghe phím Esc độc lập, không đụng focus
+  // Đóng modal bằng phím Esc
   useEffect(() => {
     if (!authModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -106,19 +121,21 @@ export function AuthModal() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [authModalOpen, handleClose]);
 
-  // Chỉ đặt focus vào ô nhập phù hợp khi mở modal hoặc chuyển view/tab, KHÔNG chạy lại khi đang gõ
+  // Chỉ đặt focus khi mở modal hoặc chuyển màn hình, không chạy lại khi người dùng đang gõ
   useEffect(() => {
     if (!authModalOpen) return;
     const id = window.requestAnimationFrame(() => {
       if (view === 'login') loginInputRef.current?.focus();
       else if (view === 'register') regNameInputRef.current?.focus();
-      else if (view === 'forgot-verify') resetIdInputRef.current?.focus();
-      else if (view === 'forgot-confirm') resetNewPwInputRef.current?.focus();
+      else if (view === 'forgot-verify') {
+        if (forgotMode === 'student') forgotStudentIdInputRef.current?.focus();
+        else resetIdInputRef.current?.focus();
+      } else if (view === 'forgot-confirm') resetNewPwInputRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(id);
-  }, [authModalOpen, view]);
+  }, [authModalOpen, view, forgotMode]);
 
-  // Tải cấu hình hỗ trợ và trạng thái xác nhận email trường khi mở modal
+  // Tải cấu hình hệ thống (tên miền email, quota, hỗ trợ Manager)
   useEffect(() => {
     if (authModalOpen && (view === 'forgot-verify' || view === 'register')) {
       api
@@ -133,14 +150,20 @@ export function AuthModal() {
     }
   }, [authModalOpen, view]);
 
-  // Đếm ngược 60s giữa 2 lần gửi mã email trường
+  // Đếm ngược 60s cho đăng ký và quên mật khẩu
   useEffect(() => {
     if (emailCooldownSec <= 0) return;
     const t = window.setTimeout(() => setEmailCooldownSec((s) => Math.max(0, s - 1)), 1000);
     return () => window.clearTimeout(t);
   }, [emailCooldownSec]);
 
-  // Theo dõi trạng thái job gửi email từ hàng chờ nền
+  useEffect(() => {
+    if (forgotCooldownSec <= 0) return;
+    const t = window.setTimeout(() => setForgotCooldownSec((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [forgotCooldownSec]);
+
+  // Poll trạng thái gửi email đăng ký
   useEffect(() => {
     if (
       !authModalOpen ||
@@ -172,6 +195,38 @@ export function AuthModal() {
     };
   }, [authModalOpen, emailJobId, emailJobStatus]);
 
+  // Poll trạng thái gửi email quên mật khẩu
+  useEffect(() => {
+    if (
+      !authModalOpen ||
+      !forgotJobId ||
+      (forgotJobStatus !== 'queued' &&
+        forgotJobStatus !== 'outbox' &&
+        forgotJobStatus !== 'processing' &&
+        forgotJobStatus !== 'retrying')
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.getEmailStatus(forgotJobId);
+        if (!cancelled) {
+          setForgotJobStatus(res.status);
+          setForgotJobMessage(res.statusMessage);
+        }
+      } catch {
+        // Bỏ qua lỗi poll tạm thời
+      }
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [authModalOpen, forgotJobId, forgotJobStatus]);
+
   if (!authModalOpen) return null;
 
   function finishAuthenticatedFlow(loggedInUser: User) {
@@ -201,6 +256,43 @@ export function AuthModal() {
     }
   }
 
+  function handleRegStudentIdChange(nextVal: string) {
+    setStudentId(nextVal);
+    // Khi đổi mã sinh viên sau khi đã yêu cầu OTP, xóa trạng thái mã/job/cooldown cũ để tránh nhầm dữ liệu
+    if (emailOtpCode || emailJobId || emailJobMessage || emailCooldownSec > 0) {
+      setEmailOtpCode('');
+      setEmailJobId(null);
+      setEmailJobStatus(null);
+      setEmailJobMessage(null);
+      setEmailCooldownSec(0);
+    }
+    setRegFieldErrors((prev) => {
+      if (!prev.studentId && !prev.emailCode) return prev;
+      const copy = { ...prev };
+      delete copy.studentId;
+      delete copy.emailCode;
+      return copy;
+    });
+  }
+
+  function handleForgotStudentIdChange(nextVal: string) {
+    setForgotStudentId(nextVal);
+    if (forgotOtpCode || forgotJobId || forgotJobMessage || forgotCooldownSec > 0) {
+      setForgotOtpCode('');
+      setForgotJobId(null);
+      setForgotJobStatus(null);
+      setForgotJobMessage(null);
+      setForgotCooldownSec(0);
+    }
+    setResetFieldErrors((prev) => {
+      if (!prev.studentId && !prev.code) return prev;
+      const copy = { ...prev };
+      delete copy.studentId;
+      delete copy.code;
+      return copy;
+    });
+  }
+
   async function handleLoginSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoginError(null);
@@ -218,74 +310,42 @@ export function AuthModal() {
     }
   }
 
-  function validateRegisterBeforeSubmit(): string | null {
-    if (fullName.trim().length < 2) {
-      return 'Vui lòng nhập họ tên đầy đủ (ít nhất 2 ký tự).';
+  function validateRegisterFields(): Record<string, string> {
+    const errors: Record<string, string> = {};
+    const cleanName = fullName.trim();
+    const cleanSid = studentId.trim();
+    const cleanPhone = phone.trim();
+    const cleanOtp = emailOtpCode.trim();
+
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      errors.fullName = 'Họ tên cần từ 2 đến 80 ký tự.';
     }
-    if (!/^[0-9A-Za-z]{6,20}$/.test(studentId.trim())) {
-      return 'Mã sinh viên cần gồm 6-20 ký tự chữ hoặc số, không có khoảng trắng.';
+    if (!STUDENT_ID_RE.test(cleanSid)) {
+      errors.studentId = 'Mã sinh viên gồm 6-20 chữ số (giữ nguyên số 0 ở đầu).';
     }
-    if (regPassword.length < 8) {
-      return 'Mật khẩu cần ít nhất 8 ký tự.';
+    if (cleanPhone && !PHONE_RE.test(cleanPhone)) {
+      errors.phone = 'Số điện thoại không hợp lệ (8-16 ký tự).';
+    }
+    if (regPassword.length < 8 || regPassword.length > 128) {
+      errors.password = 'Mật khẩu cần từ 8 đến 128 ký tự.';
     }
     if (regPassword !== confirmPassword) {
-      return 'Xác nhận mật khẩu chưa khớp.';
+      errors.confirmPassword = 'Mật khẩu xác nhận không khớp.';
     }
-    return null;
-  }
-
-  async function handleCardVerified(match: CardMatchResult) {
-    setRegError(null);
-    const formErr = validateRegisterBeforeSubmit();
-    if (formErr) {
-      setRegError(formErr);
-      return;
+    if (!OTP_RE.test(cleanOtp)) {
+      errors.emailCode = 'Vui lòng nhập đủ mã xác nhận gồm 6 chữ số từ hộp thư trường.';
     }
-
-    const finalClassName = className.trim() || match.extractedClassName || '';
-    const finalMajorName = majorName.trim() || match.extractedMajorName || '';
-    if (!className.trim() && match.extractedClassName) {
-      setClassName(match.extractedClassName);
-    }
-    if (!majorName.trim() && match.extractedMajorName) {
-      setMajorName(match.extractedMajorName);
-    }
-
-    setVerifiedBanner(match.message);
-    setRegSubmitting(true);
-    try {
-      const res = await api.register({
-        fullName: fullName.trim(),
-        studentId: studentId.trim(),
-        className: finalClassName || undefined,
-        majorName: finalMajorName || undefined,
-        phone: phone.trim() || undefined,
-        hasZalo,
-        email: email.trim() || undefined,
-        password: regPassword,
-        confirmPassword,
-        verificationMethod: 'card',
-        cardVerified: true,
-      });
-      setUser(res.user);
-      setVerifiedBanner('Đã đối chiếu thông tin thẻ – Đang hoàn tất...');
-      window.setTimeout(() => {
-        finishAuthenticatedFlow(res.user);
-      }, 650);
-    } catch (err) {
-      setRegError(err instanceof Error ? err.message : 'Đăng ký tài khoản thất bại.');
-      setVerifiedBanner(null);
-    } finally {
-      setRegSubmitting(false);
-    }
+    return errors;
   }
 
   async function handleSendRegisterEmailCode() {
     setRegError(null);
     setVerifiedBanner(null);
     const trimmedId = studentId.trim();
-    if (!/^[0-9A-Za-z]{6,20}$/.test(trimmedId)) {
-      setRegError('Vui lòng nhập mã sinh viên hợp lệ (6-20 ký tự chữ hoặc số, giữ số 0 đầu) trước khi gửi mã.');
+    if (!STUDENT_ID_RE.test(trimmedId)) {
+      const msg = 'Mã sinh viên gồm 6-20 chữ số (giữ nguyên số 0 ở đầu).';
+      setRegFieldErrors((prev) => ({ ...prev, studentId: msg }));
+      setRegError(msg);
       return;
     }
 
@@ -300,7 +360,7 @@ export function AuthModal() {
       const msg =
         err instanceof Error
           ? err.message
-          : 'Không thể gửi mã qua email lúc này. Bạn hãy chọn Đối chiếu thẻ sinh viên.';
+          : 'Không thể gửi mã qua email trường lúc này. Vui lòng thử lại sau.';
       if (msg.includes('Đã hết lượt gửi mã hôm nay')) {
         setEmailDailyQuotaReached(true);
       }
@@ -310,15 +370,14 @@ export function AuthModal() {
     }
   }
 
-  async function handleEmailRegisterSubmit() {
+  async function handleEmailRegisterSubmit(e: React.FormEvent) {
+    e.preventDefault();
     setRegError(null);
-    const formErr = validateRegisterBeforeSubmit();
-    if (formErr) {
-      setRegError(formErr);
-      return;
-    }
-    if (!/^\d{6}$/.test(emailOtpCode.trim())) {
-      setRegError('Vui lòng nhập đủ mã xác nhận gồm 6 chữ số từ hộp thư trường.');
+    const errors = validateRegisterFields();
+    setRegFieldErrors(errors);
+    const firstErr = Object.values(errors)[0];
+    if (firstErr) {
+      setRegError(firstErr);
       return;
     }
 
@@ -331,10 +390,8 @@ export function AuthModal() {
         majorName: majorName.trim() || undefined,
         phone: phone.trim() || undefined,
         hasZalo,
-        email: email.trim() || undefined,
         password: regPassword,
         confirmPassword,
-        verificationMethod: 'email',
         emailCode: emailOtpCode.trim(),
       });
       setUser(res.user);
@@ -350,9 +407,69 @@ export function AuthModal() {
     }
   }
 
-  async function handleVerifyResetCode(e: React.FormEvent) {
+  async function handleSendForgotEmailCode() {
+    setResetError(null);
+    const trimmedId = forgotStudentId.trim();
+    if (!STUDENT_ID_RE.test(trimmedId)) {
+      const msg = 'Mã sinh viên gồm 6-20 chữ số (giữ nguyên số 0 ở đầu).';
+      setResetFieldErrors({ studentId: msg });
+      setResetError(msg);
+      return;
+    }
+    setResetFieldErrors({});
+    setSendingForgotOtp(true);
+    try {
+      const res = await api.sendForgotPasswordEmailCode({ studentId: trimmedId });
+      setForgotJobId(res.jobId);
+      setForgotJobStatus(res.status);
+      setForgotJobMessage(res.statusMessage);
+      setForgotCooldownSec(60);
+    } catch (err) {
+      setResetError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể gửi mã đặt lại mật khẩu lúc này. Vui lòng thử lại sau.'
+      );
+    } finally {
+      setSendingForgotOtp(false);
+    }
+  }
+
+  async function handleVerifyForgotOtp(e: React.FormEvent) {
     e.preventDefault();
     setResetError(null);
+
+    if (forgotMode === 'student') {
+      const trimmedId = forgotStudentId.trim();
+      const trimmedCode = forgotOtpCode.trim();
+      const errs: Record<string, string> = {};
+      if (!STUDENT_ID_RE.test(trimmedId)) {
+        errs.studentId = 'Mã sinh viên gồm 6-20 chữ số (giữ nguyên số 0 ở đầu).';
+      }
+      if (!OTP_RE.test(trimmedCode)) {
+        errs.code = 'Vui lòng nhập đủ mã xác nhận gồm 6 chữ số.';
+      }
+      setResetFieldErrors(errs);
+      const firstErr = Object.values(errs)[0];
+      if (firstErr) {
+        setResetError(firstErr);
+        return;
+      }
+
+      setResetSubmitting(true);
+      try {
+        const res = await api.verifyForgotPasswordOtp({ studentId: trimmedId, code: trimmedCode });
+        setResetToken(res.resetToken);
+        setResetTokenMode('student');
+        setView('forgot-confirm');
+      } catch (err) {
+        setResetError(err instanceof Error ? err.message : 'Xác thực mã email thất bại.');
+      } finally {
+        setResetSubmitting(false);
+      }
+      return;
+    }
+
     setResetSubmitting(true);
     try {
       const res = await api.verifyResetCode({
@@ -360,6 +477,7 @@ export function AuthModal() {
         code: resetCode.trim(),
       });
       setResetToken(res.resetToken);
+      setResetTokenMode('manager');
       setView('forgot-confirm');
     } catch (err) {
       setResetError(err instanceof Error ? err.message : 'Xác thực mã đặt lại thất bại.');
@@ -371,13 +489,38 @@ export function AuthModal() {
   async function handleConfirmResetPassword(e: React.FormEvent) {
     e.preventDefault();
     setResetError(null);
+    const errs: Record<string, string> = {};
+    if (resetNewPw.length < 8 || resetNewPw.length > 128) {
+      errs.newPassword = 'Mật khẩu mới cần từ 8 đến 128 ký tự.';
+    }
+    if (resetNewPw !== resetConfirmPw) {
+      errs.confirmPassword = 'Xác nhận mật khẩu mới không khớp.';
+    }
+    setResetFieldErrors(errs);
+    const firstErr = Object.values(errs)[0];
+    if (firstErr) {
+      setResetError(firstErr);
+      return;
+    }
+
     setResetSubmitting(true);
     try {
-      const res = await api.confirmResetPassword({
-        resetToken,
-        newPassword: resetNewPw,
-        confirmPassword: resetConfirmPw,
-      });
+      const res =
+        resetTokenMode === 'student'
+          ? await api.confirmForgotPassword({
+            resetToken,
+            newPassword: resetNewPw,
+            confirmPassword: resetConfirmPw,
+          })
+          : await api.confirmResetPassword({
+            resetToken,
+            newPassword: resetNewPw,
+            confirmPassword: resetConfirmPw,
+          });
+      setForgotOtpCode('');
+      setForgotJobId(null);
+      setForgotJobStatus(null);
+      setForgotJobMessage(null);
       setResetCode('');
       setResetToken('');
       setResetNewPw('');
@@ -517,7 +660,14 @@ export function AuthModal() {
                 className="btn btn-secondary btn-sm"
                 onClick={() => {
                   setResetError(null);
-                  setResetIdentifier(loginIdentifier);
+                  setResetFieldErrors({});
+                  setForgotMode('student');
+                  const cleanLogin = loginIdentifier.trim();
+                  if (STUDENT_ID_RE.test(cleanLogin)) {
+                    setForgotStudentId(cleanLogin);
+                  } else {
+                    setResetIdentifier(cleanLogin);
+                  }
                   setView('forgot-verify');
                 }}
               >
@@ -535,7 +685,7 @@ export function AuthModal() {
             </button>
           </form>
         ) : view === 'register' ? (
-          <form id="ued-register-form" autoComplete="off" onSubmit={(e) => e.preventDefault()}>
+          <form id="ued-register-form" autoComplete="off" onSubmit={handleEmailRegisterSubmit}>
             {regError && (
               <div className="alert alert-error" role="alert">
                 {regError}
@@ -555,11 +705,19 @@ export function AuthModal() {
                 className="input"
                 placeholder="Ví dụ: Nguyễn Minh Anh"
                 value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  setRegFieldErrors((p) => ({ ...p, fullName: '' }));
+                }}
                 autoComplete="name"
                 disabled={regSubmitting}
                 required
               />
+              {regFieldErrors.fullName && (
+                <div className="form-hint" style={{ color: '#b42318' }}>
+                  {regFieldErrors.fullName}
+                </div>
+              )}
             </div>
 
             <div className="form-group">
@@ -570,14 +728,20 @@ export function AuthModal() {
                 id="modal-reg-student-id"
                 name="reg_student_id"
                 type="text"
+                inputMode="numeric"
                 className="input"
-                placeholder="Nhập đúng mã sinh viên (giữ nguyên số 0 ở đầu)"
+                placeholder="Nhập đúng mã sinh viên (6-20 chữ số, giữ số 0 đầu)"
                 value={studentId}
-                onChange={(e) => setStudentId(e.target.value)}
+                onChange={(e) => handleRegStudentIdChange(e.target.value)}
                 autoComplete="off"
                 disabled={regSubmitting}
                 required
               />
+              {regFieldErrors.studentId && (
+                <div className="form-hint" style={{ color: '#b42318' }}>
+                  {regFieldErrors.studentId}
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
@@ -615,48 +779,38 @@ export function AuthModal() {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
-              <div className="form-group">
-                <label className="form-label" htmlFor="modal-reg-phone">
-                  Số điện thoại
-                </label>
+            <div className="form-group">
+              <label className="form-label" htmlFor="modal-reg-phone">
+                Số điện thoại (tùy chọn)
+              </label>
+              <input
+                id="modal-reg-phone"
+                name="reg_phone"
+                type="tel"
+                className="input"
+                placeholder="0905xxxxxx"
+                value={phone}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  setRegFieldErrors((p) => ({ ...p, phone: '' }));
+                }}
+                autoComplete="tel"
+                disabled={regSubmitting}
+              />
+              {regFieldErrors.phone && (
+                <div className="form-hint" style={{ color: '#b42318' }}>
+                  {regFieldErrors.phone}
+                </div>
+              )}
+              <label className="checkbox-row" style={{ marginTop: '0.25rem' }}>
                 <input
-                  id="modal-reg-phone"
-                  name="reg_phone"
-                  type="tel"
-                  className="input"
-                  placeholder="0905xxxxxx"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  autoComplete="tel"
+                  type="checkbox"
+                  checked={hasZalo}
+                  onChange={(e) => setHasZalo(e.target.checked)}
                   disabled={regSubmitting}
                 />
-                <label className="checkbox-row" style={{ marginTop: '0.25rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={hasZalo}
-                    onChange={(e) => setHasZalo(e.target.checked)}
-                    disabled={regSubmitting}
-                  />
-                  <span>Số này có Zalo</span>
-                </label>
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="modal-reg-email">
-                  Email
-                </label>
-                <input
-                  id="modal-reg-email"
-                  name="reg_email"
-                  type="email"
-                  className="input"
-                  placeholder="ten@ued.udn.vn"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  autoComplete="email"
-                  disabled={regSubmitting}
-                />
-              </div>
+                <span>Số này có Zalo</span>
+              </label>
             </div>
 
             <div className="form-group">
@@ -671,7 +825,10 @@ export function AuthModal() {
                   className="input"
                   placeholder="Ít nhất 8 ký tự"
                   value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
+                  onChange={(e) => {
+                    setRegPassword(e.target.value);
+                    setRegFieldErrors((p) => ({ ...p, password: '' }));
+                  }}
                   autoComplete="new-password"
                   disabled={regSubmitting}
                   required
@@ -685,6 +842,11 @@ export function AuthModal() {
                   {showRegPw ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
+              {regFieldErrors.password && (
+                <div className="form-hint" style={{ color: '#b42318' }}>
+                  {regFieldErrors.password}
+                </div>
+              )}
             </div>
 
             <div className="form-group">
@@ -699,7 +861,10 @@ export function AuthModal() {
                   className="input"
                   placeholder="Nhập lại mật khẩu"
                   value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    setRegFieldErrors((p) => ({ ...p, confirmPassword: '' }));
+                  }}
                   autoComplete="new-password"
                   disabled={regSubmitting}
                   required
@@ -713,234 +878,304 @@ export function AuthModal() {
                   {showConfirmPw ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
+              {regFieldErrors.confirmPassword && (
+                <div className="form-hint" style={{ color: '#b42318' }}>
+                  {regFieldErrors.confirmPassword}
+                </div>
+              )}
             </div>
 
             <div className="card-cream" style={{ marginTop: '0.5rem' }}>
-              <div style={{ fontWeight: 700, color: '#123a6d', marginBottom: '0.45rem' }}>
-                Bước 2: Chọn 1 trong 2 cách xác nhận sinh viên UED
-              </div>
-              <div className="row" style={{ marginBottom: '0.75rem', gap: '0.5rem' }}>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${verificationMethod === 'email' ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => {
-                    setVerificationMethod('email');
-                    setRegError(null);
-                  }}
-                >
-                  <Mail size={15} /> Nhận mã qua email trường
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${verificationMethod === 'card' ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => {
-                    setVerificationMethod('card');
-                    setRegError(null);
-                  }}
-                >
-                  <ShieldCheck size={15} /> Đối chiếu thẻ sinh viên
-                </button>
+              <div style={{ fontWeight: 700, color: '#123a6d', marginBottom: '0.55rem' }}>
+                Bước 2: Xác nhận qua email trường UED
               </div>
 
-              {verificationMethod === 'email' ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" htmlFor="modal-reg-derived-email">
-                      Email trường được suy ra (chỉ đọc)
-                    </label>
-                    <input
-                      id="modal-reg-derived-email"
-                      type="text"
-                      className="input"
-                      readOnly
-                      value={`${studentId.trim() || '<ma-sinh-vien>'}@${emailDomain}`}
-                    />
-                    <div className="form-hint">
-                      Hệ thống chỉ gửi mã tới đúng địa chỉ <strong>@ued.udn.vn</strong> khớp với
-                      mã sinh viên bạn đã nhập.
-                    </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" htmlFor="modal-reg-derived-email">
+                    Email trường được suy ra (chỉ đọc)
+                  </label>
+                  <input
+                    id="modal-reg-derived-email"
+                    name="reg_school_email"
+                    type="text"
+                    className="input"
+                    readOnly
+                    value={`${studentId.trim() || '<ma-sinh-vien>'}@${emailDomain}`}
+                  />
+                  <div className="form-hint">
+                    Mã xác nhận 6 chữ số chỉ được gửi tới đúng hộp thư{' '}
+                    <strong>@{emailDomain}</strong> tương ứng với mã sinh viên bạn đã nhập.
                   </div>
+                </div>
 
-                  {!emailVerificationEnabled ? (
-                    <div className="alert alert-warning" style={{ marginBottom: 0 }}>
-                      <div>
-                        Luồng gửi mã qua email trường hiện đang tạm tắt trên hệ thống (chưa cấu
-                        hình dịch vụ gửi mail / tên miền xác minh). Vui lòng dùng{' '}
-                        <strong>Đối chiếu thẻ sinh viên</strong> để hoàn tất đăng ký.
-                      </div>
+                {!emailVerificationEnabled ? (
+                  <div className="alert alert-warning" style={{ marginBottom: 0 }}>
+                    Chức năng gửi mã xác nhận qua email trường hiện đang tạm bảo trì trên hệ
+                    thống. Vui lòng thử lại sau.
+                  </div>
+                ) : emailDailyQuotaReached ? (
+                  <div className="alert alert-warning" style={{ marginBottom: 0 }}>
+                    Đã hết lượt gửi mã hôm nay. Vui lòng quay lại vào ngày mai.
+                  </div>
+                ) : (
+                  <>
+                    <div className="row" style={{ gap: '0.5rem', alignItems: 'center' }}>
                       <button
                         type="button"
                         className="btn btn-outline btn-sm"
-                        style={{ marginTop: '0.5rem' }}
-                        onClick={() => {
-                          setVerificationMethod('card');
-                          setRegError(null);
-                        }}
+                        disabled={sendingEmailOtp || emailCooldownSec > 0 || regSubmitting}
+                        onClick={handleSendRegisterEmailCode}
                       >
-                        Chuyển sang Đối chiếu thẻ sinh viên
+                        <Mail size={15} />{' '}
+                        {sendingEmailOtp
+                          ? 'Đang gửi yêu cầu...'
+                          : emailCooldownSec > 0
+                            ? `Gửi lại mã (${emailCooldownSec}s)`
+                            : 'Gửi mã'}
                       </button>
+                      <span className="form-hint">Hiệu lực 10 phút • Tối đa 3 lượt/giờ</span>
                     </div>
-                  ) : emailDailyQuotaReached ? (
-                    <div className="alert alert-warning" style={{ marginBottom: 0 }}>
-                      <div>
-                        Đã hết lượt gửi mã hôm nay. Bạn có thể đăng ký ngay bằng cách đối chiếu
-                        thẻ sinh viên.
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        style={{ marginTop: '0.5rem' }}
-                        onClick={() => {
-                          setVerificationMethod('card');
-                          setRegError(null);
-                        }}
-                      >
-                        Chuyển sang Đối chiếu thẻ sinh viên
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="row" style={{ gap: '0.5rem', alignItems: 'center' }}>
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-sm"
-                          disabled={sendingEmailOtp || emailCooldownSec > 0 || regSubmitting}
-                          onClick={handleSendRegisterEmailCode}
-                        >
-                          <Mail size={15} />{' '}
-                          {sendingEmailOtp
-                            ? 'Đang gửi yêu cầu...'
-                            : emailCooldownSec > 0
-                              ? `Gửi lại mã (${emailCooldownSec}s)`
-                              : 'Gửi mã'}
-                        </button>
-                        <span className="form-hint">Hiệu lực 10 phút • Tối đa 3 lượt/giờ</span>
-                      </div>
 
-                      {emailJobMessage && (
-                        <div
-                          className={`alert ${
-                            emailJobStatus === 'failed'
-                              ? 'alert-error'
-                              : emailJobStatus === 'accepted'
-                                ? 'alert-success'
-                                : 'alert-info'
+                    {emailJobMessage && (
+                      <div
+                        className={`alert ${emailJobStatus === 'failed'
+                          ? 'alert-error'
+                          : emailJobStatus === 'accepted'
+                            ? 'alert-success'
+                            : 'alert-info'
                           }`}
-                          style={{ marginBottom: 0 }}
-                        >
-                          <div>
-                            <strong>Trạng thái gửi email:</strong> {emailJobMessage}
-                          </div>
-                          {emailJobStatus === 'failed' && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              style={{ marginTop: '0.45rem' }}
-                              onClick={() => {
-                                setVerificationMethod('card');
-                                setRegError(null);
-                              }}
-                            >
-                              Chuyển sang Đối chiếu thẻ sinh viên
-                            </button>
-                          )}
+                        style={{ marginBottom: 0 }}
+                      >
+                        <strong>Trạng thái gửi email:</strong> {emailJobMessage}
+                      </div>
+                    )}
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" htmlFor="modal-reg-email-otp">
+                        Mã xác nhận 6 chữ số từ hộp thư trường *
+                      </label>
+                      <input
+                        id="modal-reg-email-otp"
+                        name="reg_email_otp"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        className="input"
+                        placeholder="Nhập đủ 6 chữ số (giữ số 0 đầu)"
+                        value={emailOtpCode}
+                        onChange={(e) => {
+                          setEmailOtpCode(e.target.value);
+                          setRegFieldErrors((p) => ({ ...p, emailCode: '' }));
+                        }}
+                        disabled={regSubmitting}
+                      />
+                      {regFieldErrors.emailCode && (
+                        <div className="form-hint" style={{ color: '#b42318' }}>
+                          {regFieldErrors.emailCode}
                         </div>
                       )}
+                    </div>
 
-                      <div className="form-group" style={{ marginBottom: 0 }}>
-                        <label className="form-label" htmlFor="modal-reg-email-otp">
-                          Mã xác nhận 6 chữ số từ hộp thư trường *
-                        </label>
-                        <input
-                          id="modal-reg-email-otp"
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          className="input"
-                          placeholder="Nhập đủ 6 chữ số (giữ số 0 đầu)"
-                          value={emailOtpCode}
-                          onChange={(e) => setEmailOtpCode(e.target.value)}
-                          disabled={regSubmitting}
-                        />
-                      </div>
-
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={regSubmitting}
-                        onClick={handleEmailRegisterSubmit}
-                      >
-                        {regSubmitting
-                          ? 'Đang xác nhận và tạo tài khoản...'
-                          : 'Xác nhận mã & Hoàn tất đăng ký'}
-                      </button>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <CardVerifier
-                  studentId={studentId}
-                  onVerified={handleCardVerified}
-                  disabled={regSubmitting}
-                />
-              )}
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={regSubmitting}
+                    >
+                      {regSubmitting
+                        ? 'Đang xác nhận và tạo tài khoản...'
+                        : 'Xác nhận mã & Hoàn tất đăng ký'}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </form>
         ) : view === 'forgot-verify' ? (
-          <form onSubmit={handleVerifyResetCode}>
-            <div className="alert alert-info">
-              <strong>Hướng dẫn lấy mã đặt lại mật khẩu (6 chữ số):</strong>
-              <div style={{ marginTop: 4 }}>
-                Hệ thống V1 chưa gửi OTP tự động qua email. Vui lòng liên hệ{' '}
-                {supportContact ? (
-                  <>
-                    hỗ trợ qua Zalo / SĐT: <strong>{supportContact}</strong>
-                  </>
-                ) : (
-                  'Quản lý (Manager) hoặc Quản trị viên để xác minh và nhận mã đặt lại gồm 6 chữ số (hiệu lực 10 phút)'
-                )}
-                .
-              </div>
-            </div>
-
+          <form onSubmit={handleVerifyForgotOtp}>
             {resetError && (
               <div className="alert alert-error" role="alert">
                 {resetError}
               </div>
             )}
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="modal-reset-id">
-                Mã sinh viên / Mã tài khoản *
-              </label>
-              <input
-                ref={resetIdInputRef}
-                id="modal-reset-id"
-                type="text"
-                className="input"
-                placeholder="Nhập mã sinh viên hoặc mã tài khoản"
-                value={resetIdentifier}
-                onChange={(e) => setResetIdentifier(e.target.value)}
-                required
-              />
-            </div>
+            {forgotMode === 'student' ? (
+              <>
+                <div className="alert alert-info">
+                  Nhập mã sinh viên để nhận mã 6 chữ số qua hộp thư trường{' '}
+                  <strong>@{emailDomain}</strong>. Mật khẩu hiện tại vẫn giữ nguyên cho đến khi bạn
+                  hoàn tất đặt mật khẩu mới.
+                </div>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="modal-reset-code">
-                Mã đặt lại 6 chữ số *
-              </label>
-              <input
-                id="modal-reset-code"
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                className="input"
-                placeholder="Nhập đủ 6 chữ số (kể cả số 0 ở đầu)"
-                value={resetCode}
-                onChange={(e) => setResetCode(e.target.value)}
-                required
-              />
-            </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="modal-forgot-student-id">
+                    Mã sinh viên *
+                  </label>
+                  <input
+                    ref={forgotStudentIdInputRef}
+                    id="modal-forgot-student-id"
+                    type="text"
+                    inputMode="numeric"
+                    className="input"
+                    placeholder="Nhập mã sinh viên (6-20 chữ số, giữ số 0 đầu)"
+                    value={forgotStudentId}
+                    onChange={(e) => handleForgotStudentIdChange(e.target.value)}
+                    required
+                  />
+                  {resetFieldErrors.studentId && (
+                    <div className="form-hint" style={{ color: '#b42318' }}>
+                      {resetFieldErrors.studentId}
+                    </div>
+                  )}
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label" htmlFor="modal-forgot-derived-email">
+                    Email trường nhận mã (chỉ đọc)
+                  </label>
+                  <input
+                    id="modal-forgot-derived-email"
+                    type="text"
+                    className="input"
+                    readOnly
+                    value={`${forgotStudentId.trim() || '<ma-sinh-vien>'}@${emailDomain}`}
+                  />
+                </div>
+
+                <div className="row" style={{ gap: '0.5rem', marginBottom: '0.75rem', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={sendingForgotOtp || forgotCooldownSec > 0 || resetSubmitting}
+                    onClick={handleSendForgotEmailCode}
+                  >
+                    <Mail size={15} />{' '}
+                    {sendingForgotOtp
+                      ? 'Đang gửi yêu cầu...'
+                      : forgotCooldownSec > 0
+                        ? `Gửi lại mã (${forgotCooldownSec}s)`
+                        : 'Gửi mã qua email trường'}
+                  </button>
+                  <span className="form-hint">Hiệu lực 10 phút • Tối đa 3 lượt/giờ</span>
+                </div>
+
+                {forgotJobMessage && (
+                  <div
+                    className={`alert ${forgotJobStatus === 'failed'
+                      ? 'alert-error'
+                      : forgotJobStatus === 'accepted'
+                        ? 'alert-success'
+                        : 'alert-info'
+                      }`}
+                  >
+                    <strong>Trạng thái gửi email:</strong> {forgotJobMessage}
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label className="form-label" htmlFor="modal-forgot-otp">
+                    Mã xác nhận 6 chữ số *
+                  </label>
+                  <input
+                    id="modal-forgot-otp"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    className="input"
+                    placeholder="Nhập đủ 6 chữ số (giữ số 0 đầu)"
+                    value={forgotOtpCode}
+                    onChange={(e) => {
+                      setForgotOtpCode(e.target.value);
+                      setResetFieldErrors((p) => ({ ...p, code: '' }));
+                    }}
+                    required
+                  />
+                  {resetFieldErrors.code && (
+                    <div className="form-hint" style={{ color: '#b42318' }}>
+                      {resetFieldErrors.code}
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ marginBottom: '0.85rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setResetError(null);
+                      setResetFieldErrors({});
+                      setForgotMode('manager');
+                    }}
+                  >
+                    Tài khoản Manager / Hỗ trợ đặc biệt? Dùng mã 6 số từ Quản trị
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="alert alert-info">
+                  <strong>Khôi phục tài khoản Manager:</strong>
+                  <div style={{ marginTop: 4 }}>
+                    Vui lòng liên hệ{' '}
+                    {supportContact ? (
+                      <>
+                        Quản trị viên qua Zalo / SĐT: <strong>{supportContact}</strong>
+                      </>
+                    ) : (
+                      'Quản trị viên hệ thống để được cấp mã đặt lại 6 chữ số (hiệu lực 10 phút)'
+                    )}
+                    .
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label" htmlFor="modal-reset-id">
+                    Mã tài khoản Manager *
+                  </label>
+                  <input
+                    ref={resetIdInputRef}
+                    id="modal-reset-id"
+                    type="text"
+                    className="input"
+                    placeholder="Nhập mã tài khoản Manager"
+                    value={resetIdentifier}
+                    onChange={(e) => setResetIdentifier(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label" htmlFor="modal-reset-code">
+                    Mã đặt lại 6 chữ số *
+                  </label>
+                  <input
+                    id="modal-reset-code"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    className="input"
+                    placeholder="Nhập đủ 6 chữ số (kể cả số 0 ở đầu)"
+                    value={resetCode}
+                    onChange={(e) => setResetCode(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div style={{ marginBottom: '0.85rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setResetError(null);
+                      setResetFieldErrors({});
+                      setForgotMode('student');
+                    }}
+                  >
+                    <ArrowLeft size={14} /> Quay lại khôi phục Sinh viên qua email trường
+                  </button>
+                </div>
+              </>
+            )}
 
             <div className="row-between">
               <button
@@ -978,7 +1213,10 @@ export function AuthModal() {
                   type={showResetNewPw ? 'text' : 'password'}
                   className="input"
                   value={resetNewPw}
-                  onChange={(e) => setResetNewPw(e.target.value)}
+                  onChange={(e) => {
+                    setResetNewPw(e.target.value);
+                    setResetFieldErrors((p) => ({ ...p, newPassword: '' }));
+                  }}
                   autoComplete="new-password"
                   required
                 />
@@ -991,6 +1229,11 @@ export function AuthModal() {
                   {showResetNewPw ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
+              {resetFieldErrors.newPassword && (
+                <div className="form-hint" style={{ color: '#b42318' }}>
+                  {resetFieldErrors.newPassword}
+                </div>
+              )}
             </div>
 
             <div className="form-group">
@@ -1003,7 +1246,10 @@ export function AuthModal() {
                   type={showResetConfirmPw ? 'text' : 'password'}
                   className="input"
                   value={resetConfirmPw}
-                  onChange={(e) => setResetConfirmPw(e.target.value)}
+                  onChange={(e) => {
+                    setResetConfirmPw(e.target.value);
+                    setResetFieldErrors((p) => ({ ...p, confirmPassword: '' }));
+                  }}
                   autoComplete="new-password"
                   required
                 />
@@ -1016,6 +1262,11 @@ export function AuthModal() {
                   {showResetConfirmPw ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
+              {resetFieldErrors.confirmPassword && (
+                <div className="form-hint" style={{ color: '#b42318' }}>
+                  {resetFieldErrors.confirmPassword}
+                </div>
+              )}
             </div>
 
             <button

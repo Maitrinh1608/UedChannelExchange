@@ -19,14 +19,26 @@ function getQueueEncryptionSecret(env: Env): string {
   );
 }
 
+export type EmailOtpPurpose = 'register' | 'forgot_password' | 'profile_verify';
+
+export async function hashEmailOtp(
+  env: Env,
+  purpose: EmailOtpPurpose,
+  studentId: string,
+  codeId: string,
+  code: string
+): Promise<string> {
+  const secret = getRegistrationOtpSecret(env);
+  return sha256Hex(`${purpose}:${secret}:${studentId}:${codeId}:${code}`);
+}
+
 export async function hashRegistrationOtp(
   env: Env,
   studentId: string,
   codeId: string,
   code: string
 ): Promise<string> {
-  const secret = getRegistrationOtpSecret(env);
-  return sha256Hex(`reg:${secret}:${studentId}:${codeId}:${code}`);
+  return hashEmailOtp(env, 'register', studentId, codeId, code);
 }
 
 async function importAesKey(env: Env): Promise<CryptoKey> {

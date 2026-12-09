@@ -23,6 +23,7 @@ EMAIL_PROVIDER = "gmail"
 EMAIL_DOMAIN = "ued.udn.vn"
 EMAIL_VERIFICATION_ENABLED = "true"
 EMAIL_DAILY_QUOTA = "90"
+LEGACY_STUDENT_RESET_ENABLED = "true"
 
 [triggers]
 crons = ["* * * * *"]

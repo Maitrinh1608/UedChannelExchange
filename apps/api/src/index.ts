@@ -57,7 +57,7 @@ export function createApp() {
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('X-Frame-Options', 'DENY');
     c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-    c.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+    c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (c.req.path.startsWith('/api/') && !c.req.path.startsWith('/api/files/')) {
       c.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
       if (!c.res.headers.has('Cache-Control')) {

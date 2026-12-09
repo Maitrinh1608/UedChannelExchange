@@ -3,7 +3,7 @@ import type { AppContextEnv, PricingRule } from '../../types';
 import { requireManager } from '../../lib/auth';
 import { generateId } from '../../lib/crypto';
 import { forceResetStudentPassword, issueResetCodeForUser } from '../../lib/reset-code';
-import { normalizeVietnameseText } from '../../lib/card-matcher';
+import { normalizeVietnameseText } from '../../lib/text';
 import { moderationDecisionSchema, updateReportStatusSchema } from '../../lib/validation';
 import { enforceRateRules, RATE_LIMIT_POLICIES } from '../../lib/rate-limit';
 
@@ -487,6 +487,16 @@ managerRoutes.patch('/students/:id/lock', async (c) => {
 });
 
 managerRoutes.post('/students/:id/reset-code', async (c) => {
+  if (c.env.LEGACY_STUDENT_RESET_ENABLED !== 'true') {
+    return c.json(
+      {
+        error:
+          'Tính năng Manager cấp mã đặt lại mật khẩu cho sinh viên đã được tắt. Sinh viên tự khôi phục qua email trường @ued.udn.vn.',
+      },
+      403
+    );
+  }
+
   const actor = c.get('user')!;
   const targetId = c.req.param('id');
   const limited = await enforceRateRules(c, [
@@ -505,26 +515,45 @@ managerRoutes.post('/students/:id/reset-code', async (c) => {
   ]);
   if (limited) return limited;
 
-  const target = await c.env.DB.prepare('SELECT id, role FROM users WHERE id = ?')
+  const target = await c.env.DB.prepare('SELECT id, role, email_verified FROM users WHERE id = ?')
     .bind(targetId)
-    .first<{ id: string; role: string }>();
+    .first<{ id: string; role: string; email_verified: number }>();
 
   if (!target) {
     return c.json({ error: 'Không tìm thấy tài khoản sinh viên.' }, 404);
   }
   if (target.role !== 'student') {
-    return c.json({ error: 'Manager chỉ được cấp mã đặt lại mật khẩu cho tài khoản sinh viên.' }, 403);
+    return c.json({ error: 'Manager chỉ được thao tác với tài khoản sinh viên.' }, 403);
+  }
+  if (target.email_verified === 1) {
+    return c.json(
+      {
+        error:
+          'Sinh viên này đã xác nhận email trường, vui lòng hướng dẫn sử dụng "Quên mật khẩu" qua email @ued.udn.vn.',
+      },
+      403
+    );
   }
 
   const issued = await issueResetCodeForUser(c.env.DB, c.env, targetId, actor.id);
   return c.json({
     code: issued.code,
     expiresAt: issued.expiresAt,
-    message: 'Đã cấp mã đặt lại mật khẩu 6 chữ số (hiệu lực 10 phút, dùng một lần).',
+    message: 'Đã cấp mã đặt lại mật khẩu 6 chữ số cho tài khoản chuyển tiếp (hiệu lực 10 phút, dùng một lần).',
   });
 });
 
 managerRoutes.post('/students/:id/force-reset-password', async (c) => {
+  if (c.env.LEGACY_STUDENT_RESET_ENABLED !== 'true') {
+    return c.json(
+      {
+        error:
+          'Tính năng đặt lại mật khẩu sinh viên bởi Manager đã được tắt. Sinh viên tự khôi phục qua email trường @ued.udn.vn.',
+      },
+      403
+    );
+  }
+
   const actor = c.get('user')!;
   const targetId = c.req.param('id');
   const limited = await enforceRateRules(c, [
@@ -543,15 +572,26 @@ managerRoutes.post('/students/:id/force-reset-password', async (c) => {
   ]);
   if (limited) return limited;
 
-  const target = await c.env.DB.prepare('SELECT id, role, full_name FROM users WHERE id = ?')
+  const target = await c.env.DB.prepare(
+    'SELECT id, role, full_name, email_verified FROM users WHERE id = ?'
+  )
     .bind(targetId)
-    .first<{ id: string; role: string; full_name: string }>();
+    .first<{ id: string; role: string; full_name: string; email_verified: number }>();
 
   if (!target) {
     return c.json({ error: 'Không tìm thấy tài khoản sinh viên.' }, 404);
   }
   if (target.role !== 'student') {
     return c.json({ error: 'Manager chỉ được đặt lại mật khẩu cho tài khoản sinh viên.' }, 403);
+  }
+  if (target.email_verified === 1) {
+    return c.json(
+      {
+        error:
+          'Sinh viên này đã xác nhận email trường, vui lòng hướng dẫn sử dụng "Quên mật khẩu" qua email @ued.udn.vn.',
+      },
+      403
+    );
   }
 
   const issued = await forceResetStudentPassword(c.env.DB, c.env, targetId, actor.id);

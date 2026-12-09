@@ -3,13 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   Check,
   ClipboardCheck,
-  Copy,
   Flag,
   FolderTree,
-  KeyRound,
   Lock,
   MapPin,
-  RotateCcw,
   Search,
   SlidersHorizontal,
   Tags,
@@ -108,12 +105,6 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
     totalPages: 1,
   });
   const [lockReasons, setLockReasons] = useState<Record<string, string>>({});
-  const [issuedResetCodes, setIssuedResetCodes] = useState<
-    Record<string, { code: string; expiresAt: string; mode: 'issue_code' | 'force_reset' }>
-  >({});
-  const [copiedResetId, setCopiedResetId] = useState<string | null>(null);
-  const [forceResetTarget, setForceResetTarget] = useState<StudentAccount | null>(null);
-  const [forceResetting, setForceResetting] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(
     Boolean(
       studentClass !== 'all' ||
@@ -245,45 +236,6 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Cập nhật trạng thái tài khoản thất bại.');
-    }
-  }
-
-  async function handleIssueStudentResetCode(studentId: string) {
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await api.managerIssueStudentResetCode(studentId);
-      setIssuedResetCodes((prev) => ({
-        ...prev,
-        [studentId]: { code: res.code, expiresAt: res.expiresAt, mode: 'issue_code' },
-      }));
-      setNotice(res.message);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể cấp mã đặt lại mật khẩu.');
-    }
-  }
-
-  async function handleConfirmForceResetPassword() {
-    if (!forceResetTarget || forceResetting) return;
-    setError(null);
-    setNotice(null);
-    setForceResetting(true);
-    try {
-      const res = await api.managerForceResetStudentPassword(forceResetTarget.id);
-      setIssuedResetCodes((prev) => ({
-        ...prev,
-        [forceResetTarget.id]: {
-          code: res.code,
-          expiresAt: res.expiresAt,
-          mode: 'force_reset',
-        },
-      }));
-      setNotice(res.message);
-      setForceResetTarget(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể đặt lại mật khẩu ngay.');
-    } finally {
-      setForceResetting(false);
     }
   }
 
@@ -544,65 +496,7 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
                           </>
                         )}
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        onClick={() => handleIssueStudentResetCode(st.id)}
-                      >
-                        <KeyRound size={14} /> Cấp mã đặt lại mật khẩu
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setForceResetTarget(st)}
-                      >
-                        <RotateCcw size={14} /> Đặt lại mật khẩu ngay
-                      </button>
                     </div>
-
-                    {issuedResetCodes[st.id] && (
-                      <div className="alert alert-info" style={{ marginTop: '0.65rem', marginBottom: 0 }}>
-                        <div>
-                          <strong>
-                            {issuedResetCodes[st.id].mode === 'force_reset'
-                              ? 'Đã đặt lại mật khẩu ngay & cấp mã 6 số mới'
-                              : 'Mã 6 số đặt lại mật khẩu'}
-                          </strong>{' '}
-                          (hiệu lực đến {formatDateTime(issuedResetCodes[st.id].expiresAt)}, dùng 1 lần):
-                        </div>
-                        <div className="form-hint" style={{ marginTop: 2 }}>
-                          {issuedResetCodes[st.id].mode === 'force_reset'
-                            ? 'Mật khẩu cũ đã mất hiệu lực và mọi thiết bị đã bị đăng xuất. Sinh viên dùng "Quên mật khẩu?" + mã này để đặt mật khẩu mới.'
-                            : 'Mật khẩu cũ và phiên hiện tại của sinh viên vẫn còn hiệu lực cho đến khi đổi mật khẩu thành công.'}
-                        </div>
-                        <div className="code-copy-box">
-                          <strong style={{ fontSize: '1.15rem', letterSpacing: '0.15em' }}>
-                            {issuedResetCodes[st.id].code}
-                          </strong>
-                          <button
-                            type="button"
-                            className="btn btn-outline btn-sm"
-                            onClick={async () => {
-                              await navigator.clipboard
-                                .writeText(issuedResetCodes[st.id].code)
-                                .catch(() => undefined);
-                              setCopiedResetId(st.id);
-                              window.setTimeout(() => setCopiedResetId(null), 2000);
-                            }}
-                          >
-                            {copiedResetId === st.id ? (
-                              <>
-                                <Check size={14} /> Đã sao chép
-                              </>
-                            ) : (
-                              <>
-                                <Copy size={14} /> Sao chép
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    )}
                   </div>
                 </div>
               ))}
@@ -898,71 +792,6 @@ export function ManagerPage({ section }: { section: ManagerSection }) {
         </div>
       ) : (
         <ListingConfigSection section={section} />
-      )}
-
-      {forceResetTarget && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="force-reset-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !forceResetting) {
-              setForceResetTarget(null);
-            }
-          }}
-        >
-          <div className="modal-card" style={{ maxWidth: 460 }}>
-            <div className="row-between" style={{ marginBottom: '0.65rem' }}>
-              <h2 id="force-reset-title" style={{ margin: 0, fontSize: '1.1rem', color: '#123a6d' }}>
-                Xác nhận đặt lại mật khẩu ngay
-              </h2>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                aria-label="Đóng hộp thoại"
-                disabled={forceResetting}
-                onClick={() => setForceResetTarget(null)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <p style={{ marginTop: 0 }}>
-              Bạn sắp đặt lại mật khẩu ngay cho sinh viên{' '}
-              <strong>{forceResetTarget.fullName}</strong> (MSV:{' '}
-              <strong>{forceResetTarget.studentId}</strong>).
-            </p>
-            <div className="alert alert-warning" style={{ marginBottom: '0.9rem' }}>
-              <ul style={{ margin: 0, paddingLeft: '1.15rem' }}>
-                <li>Mật khẩu cũ của sinh viên sẽ mất hiệu lực ngay lập tức.</li>
-                <li>Sinh viên sẽ bị đăng xuất khỏi mọi thiết bị đang đăng nhập.</li>
-                <li>
-                  Hệ thống sẽ cấp một mã 6 chữ số (hiệu lực 10 phút) để sinh viên tự đặt mật khẩu
-                  mới qua mục <strong>Quên mật khẩu?</strong>.
-                </li>
-              </ul>
-            </div>
-            <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={forceResetting}
-                onClick={() => setForceResetTarget(null)}
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                disabled={forceResetting}
-                onClick={() => void handleConfirmForceResetPassword()}
-              >
-                <RotateCcw size={14} />{' '}
-                {forceResetting ? 'Đang xử lý...' : 'Xác nhận đặt lại ngay'}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </ManagerLayout>
   );

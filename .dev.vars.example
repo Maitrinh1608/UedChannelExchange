@@ -39,3 +39,4 @@ RESET_CODE_SECRET=replace-with-random-reset-code-secret
 REGISTRATION_OTP_SECRET=replace-with-random-registration-otp-secret
 QUEUE_ENCRYPTION_KEY=replace-with-random-queue-encryption-key
 CRON_SECRET=replace-with-random-cron-secret
+LEGACY_STUDENT_RESET_ENABLED=true

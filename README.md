@@ -4,23 +4,20 @@
 
 ## Kiến trúc & Công nghệ (100% gói miễn phí)
 
-- **Frontend (`apps/web/`)**: React, Vite, TypeScript — giao diện tiếng Việt ưu tiên điện thoại (nền màu be & xanh dương).
+- **Frontend (`apps/web/`)**: React, Vite, TypeScript, Tailwind CSS — giao diện tiếng Việt ưu tiên điện thoại (nền màu be & xanh dương).
 - **Backend (`apps/api/`)**: Hono, TypeScript chạy trên **Cloudflare Workers Free**, deploy cùng một Worker và chung tên miền với frontend (`/api/*`).
-- **Cơ sở dữ liệu (`apps/api/migrations/`)**: **Cloudflare D1 Free** lưu tài khoản (`student`, `manager`, `admin`), phiên đăng nhập, cấu hình hệ thống (loại bài đăng, danh mục, khu vực giao nhận), bài đăng, lịch sử duyệt, hội thoại, tin nhắn, báo cáo và metadata tệp đính kèm.
+- **Cơ sở dữ liệu (`apps/api/migrations/`)**: **Cloudflare D1 Free** lưu tài khoản (`student`, `manager`, `admin`), phiên đăng nhập, cấu hình hệ thống (loại bài đăng, danh mục, tình trạng món đồ, khu vực giao nhận), bài đăng, lịch sử duyệt, hội thoại, tin nhắn, báo cáo, mã OTP/đặt lại mật khẩu và metadata tệp đính kèm.
 - **Lưu trữ tệp**: **Supabase Storage Free** với 2 bucket riêng tư (`ued-listing-images` và `ued-report-evidence`). Mọi tệp đều được kiểm tra quyền truy cập qua backend `/api/files/:id`.
-- **Đối chiếu thẻ sinh viên**: **PDF.js** + **Tesseract.js** chạy hoàn toàn trong trình duyệt. Ảnh/PDF thẻ không gửi lên cloud, không lưu tệp, không ghi nội dung OCR vào log.
-
-> **Lưu ý về OCR phía trình duyệt:**
-> OCR bằng Tesseract.js và PDF.js phía trình duyệt là bước đối chiếu chữ tự động cho bản demo. Kết quả này **không chứng thực thẻ thật** hay chứng minh người đăng ký là chủ thẻ, và có thể bị giả mạo nếu tự gửi yêu cầu API trực tiếp. Hệ thống **không** dùng kết quả OCR để cấp quyền quản trị (`manager`/`admin`).
+- **Xác nhận sinh viên & Khôi phục mật khẩu qua email trường**: Sinh viên đăng ký và đặt lại mật khẩu bằng mã OTP 6 chữ số gửi tới địa chỉ `<mã sinh viên>@ued.udn.vn` thông qua **Upstash Redis Free** (hàng chờ + rate limit) và **Gmail API (OAuth2)** / Resend. Tài khoản cũ chưa xác nhận email trường có thể bổ sung xác nhận ngay trong trang Hồ sơ cá nhân (`/profile`).
 
 ---
 
 ## Vai trò & Đường dẫn chính
 
 - **Khách truy cập**: `/` (Trang chủ), `/listings/:id` (Chi tiết bài đã duyệt), `/login`, `/register`.
-- **Sinh viên (`student`)**: `/post` (Đăng tin), `/my-listings`, `/messages`, `/my-reports`, `/profile` (Hồ sơ cá nhân, ảnh đại diện, đổi mật khẩu).
-- **Manager (`manager`)**: `/manager` — Duyệt/từ chối bài đăng, xử lý báo cáo kèm minh chứng riêng tư, quản lý & khóa/mở khóa tài khoản sinh viên.
-- **Admin (`admin`)**: `/admin` — Cấu hình Loại bài đăng (`sell`/`giveaway`/`wanted`), Danh mục đồ dùng, Khu vực giao nhận và tạo/khóa/mở khóa tài khoản Manager.
+- **Sinh viên (`student`)**: `/post` (Đăng tin), `/my-listings`, `/messages`, `/my-reports`, `/profile` (Hồ sơ cá nhân, ảnh đại diện, xác nhận email trường cho tài khoản cũ, đổi mật khẩu).
+- **Manager (`manager`)**: `/manager` — Duyệt/từ chối bài đăng, xử lý báo cáo kèm minh chứng riêng tư, quản lý & khóa/mở khóa tài khoản sinh viên, cấu hình bài đăng.
+- **Admin (`admin`)**: `/admin` — Tổng quan Dashboard, cấu hình Loại bài đăng, Danh mục đồ dùng, Tình trạng món đồ, Khu vực giao nhận, tạo/sửa/khóa/cấp mã đặt lại mật khẩu cho Manager và cấu hình SĐT/Zalo hỗ trợ.
 
 ---
 
@@ -30,17 +27,18 @@
 UedChannelExchange/
 ├── apps/
 │   ├── api/
-│   │   ├── migrations/              # SQL migrations cho Cloudflare D1 (0001 -> 0006)
+│   │   ├── migrations/              # SQL migrations cho Cloudflare D1 (0001 -> 0012)
 │   │   └── src/                     # Backend Hono + TypeScript
 │   └── web/
 │       ├── .env.example             # Biến môi trường mẫu của Vite (VITE_API_BASE=/api)
-│       ├── public/ued-logo.jpg      # Logo UED
-│       └── src/                     # Frontend React + Vite + TypeScript + OCR
+│       ├── public/                  # Tài nguyên tĩnh & _headers (Security Headers / CSP)
+│       └── src/                     # Frontend React + Vite + TypeScript
+├── docs/                            # Tài liệu đặc tả, đánh giá & checklist nghiệm thu (.md & .docx)
 ├── scripts/
 │   ├── create-admin.mjs             # Script tạo tài khoản Admin đầu tiên (nhập mật khẩu ẩn)
 │   └── create-manager.mjs           # Script tạo tài khoản Manager qua CLI (tùy chọn)
 ├── tests/                           # Kiểm thử đơn vị & tích hợp API
-├── wrangler.toml                    # Cấu hình Cloudflare Worker, Assets & D1
+├── wrangler.toml                    # Cấu hình Cloudflare Worker, Assets, D1 & Cron Trigger
 ├── .dev.vars.example                # Biến bí mật mẫu khi chạy Wrangler local
 └── .github/workflows/deploy.yml     # CI kiểm tra build/test & tự động deploy
 ```
@@ -124,15 +122,18 @@ Dự án **Supabase Free** có thể bị tự động tạm dừng (*paused*) s
 2. Trước buổi demo, vào [Supabase Dashboard](https://supabase.com/dashboard) — nếu thấy trạng thái **Paused**, nhấn **Restore project** và chờ 1–2 phút.
 3. Mở `/api/health` trên Worker để xác nhận `"storageMode": "supabase"`.
 
-## 6. Upstash Redis Free, hàng chờ gửi email OTP và Rate Limit
+---
 
-- **Hàng chờ & Outbox**: Mã xác nhận đăng ký email trường (`<mã sinh viên>@ued.udn.vn`) được lưu vào bảng D1 `background_jobs` (mã hóa AES-GCM bằng `QUEUE_ENCRYPTION_KEY`) và đẩy vào hàng chờ Upstash Redis (`LPUSH`). Consumer chạy qua Cloudflare Cron Trigger (`* * * * *`) và `executionCtx.waitUntil`, dùng khóa phân tán Redis + kiểm tra `revoked_at` / `expires_at` trước khi gửi.
-- **Khóa bí mật Cloudflare Secrets cần thiết khi bật email trường**:
+## Upstash Redis Free, hàng chờ Gmail OTP & Rate Limit
+
+- **Hàng chờ & Outbox**: Mã OTP 6 chữ số (đăng ký, quên mật khẩu sinh viên, xác nhận email trong hồ sơ) gửi tới `<mã sinh viên>@ued.udn.vn` được ghi vào bảng D1 `background_jobs` (mã hóa AES-GCM bằng `QUEUE_ENCRYPTION_KEY`) và đẩy vào hàng chờ Upstash Redis (`LPUSH`). Consumer chạy qua Cloudflare Cron Trigger (`* * * * *`) và `executionCtx.waitUntil`, dùng khóa phân tán Redis + kiểm tra `used_at` / `revoked_at` / `expires_at` trước khi gửi.
+- **Khóa bí mật Cloudflare Secrets**:
   - `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN` (Upstash Redis Free)
-  - Khi dùng Gmail API (`EMAIL_PROVIDER=gmail`, scope `https://www.googleapis.com/auth/gmail.send`): `EMAIL_FROM`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`
+  - Gmail API (`EMAIL_PROVIDER=gmail`, scope `https://www.googleapis.com/auth/gmail.send`): `EMAIL_FROM`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`
   - (Tuỳ chọn thay thế nếu dùng Resend: `RESEND_API_KEY` & `EMAIL_FROM`)
   - `REGISTRATION_OTP_SECRET`, `QUEUE_ENCRYPTION_KEY`, `RESET_CODE_SECRET`, `CRON_SECRET`
-- **Bật / tắt xác nhận email trường**:
-  - **Production (`wrangler.toml` + Cloudflare Secrets)**: cấu hình `EMAIL_PROVIDER = "gmail"`, `EMAIL_DOMAIN = "ued.udn.vn"`, `EMAIL_VERIFICATION_ENABLED = "true"` trong [wrangler.toml](wrangler.toml) và nạp các khóa nhạy cảm (`EMAIL_FROM`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `UPSTASH_REDIS_REST_*`) qua `npx wrangler secret put`. Đổi `EMAIL_VERIFICATION_ENABLED = "false"` bất kỳ lúc nào để tắt ngay luồng email mà vẫn giữ OCR.
-  - **Chạy local (`.dev.vars`)**: sao chép [.dev.vars.example](.dev.vars.example) thành `.dev.vars` (được Git bỏ qua). Mặc định `.dev.vars` đặt `EMAIL_VERIFICATION_ENABLED=false` để chạy local không vô tình gửi email thật; nếu muốn thử gửi mail từ local, điền `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `EMAIL_FROM`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` vào `.dev.vars` rồi tạm đổi `EMAIL_VERIFICATION_ENABLED=true`.
-- **Rate limit & bảo mật**: áp dụng bộ đếm nguyên tử có TTL trên Redis (dự phòng bằng bảng `rate_limits` trên D1 khi Redis gián đoạn), trả HTTP `429` kèm `Retry-After`. Kiểm tra CSRF/Origin cho các API ghi và cấu hình CSP trong `apps/web/public/_headers` tương thích với PDF.js và Tesseract.js.
+- **Biến cấu hình công khai (`wrangler.toml` / `.dev.vars.example`)**:
+  - `EMAIL_PROVIDER = "gmail"`, `EMAIL_DOMAIN = "ued.udn.vn"`, `EMAIL_VERIFICATION_ENABLED = "true"`, `EMAIL_DAILY_QUOTA = "90"`.
+  - `LEGACY_STUDENT_RESET_ENABLED = "true"`: cờ chuyển tiếp tạm thời giữ API khôi phục cũ phía backend chỉ cho tài khoản cũ chưa xác nhận email (`email_verified = 0`). Đổi sang `"false"` sau khi hoàn tất chuyển tiếp để đóng hẳn API này.
+  - **Chạy local (`.dev.vars`)**: mặc định đặt `EMAIL_VERIFICATION_ENABLED=false` để tránh vô tình gửi email thật; chỉ bật `true` trên máy khi đã điền đủ biến Redis và Gmail.
+- **Rate limit & bảo mật**: áp dụng bộ đếm nguyên tử có TTL trên Redis (dự phòng bằng bảng `rate_limits` trên D1 khi Redis gián đoạn), trả HTTP `429` kèm `Retry-After`. Kiểm tra CSRF/Origin cho các API ghi và áp dụng CSP chặt chẽ trong `apps/web/public/_headers` (không bật `wasm-unsafe-eval`, CDN ngoài hay `camera`).

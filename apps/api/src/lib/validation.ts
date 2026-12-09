@@ -44,20 +44,53 @@ export const ALLOWED_VIDEO_MIMES = new Set([
   'video/quicktime',
 ]);
 
+export const studentIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[0-9]{6,20}$/, 'Mã sinh viên gồm 6-20 chữ số, giữ nguyên số 0 ở đầu');
+
+export const passwordPolicySchema = z
+  .string()
+  .min(8, 'Mật khẩu cần ít nhất 8 ký tự')
+  .max(128, 'Mật khẩu tối đa 128 ký tự');
+
+export const otpCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, 'Mã xác nhận phải gồm đúng 6 chữ số');
+
 export const sendRegisterEmailCodeSchema = z.object({
-  studentId: z
-    .string()
-    .trim()
-    .regex(/^[0-9A-Za-z]{6,20}$/, 'Mã sinh viên gồm 6-20 ký tự chữ hoặc số, không có khoảng trắng'),
+  studentId: studentIdSchema,
+});
+
+export const sendForgotPasswordEmailCodeSchema = z.object({
+  studentId: studentIdSchema,
+});
+
+export const verifyForgotPasswordOtpSchema = z.object({
+  studentId: studentIdSchema,
+  code: otpCodeSchema,
+});
+
+export const confirmForgotPasswordSchema = z
+  .object({
+    resetToken: z.string().trim().min(16, 'Phiên đặt lại mật khẩu không hợp lệ'),
+    newPassword: passwordPolicySchema,
+    confirmPassword: z.string(),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: 'Xác nhận mật khẩu mới không khớp',
+    path: ['confirmPassword'],
+  });
+
+export const verifyProfileEmailSchema = z.object({
+  code: otpCodeSchema,
 });
 
 export const registerSchema = z
   .object({
     fullName: z.string().trim().min(2, 'Họ tên cần ít nhất 2 ký tự').max(80, 'Họ tên tối đa 80 ký tự'),
-    studentId: z
-      .string()
-      .trim()
-      .regex(/^[0-9A-Za-z]{6,20}$/, 'Mã sinh viên gồm 6-20 ký tự chữ hoặc số, không có khoảng trắng'),
+    studentId: studentIdSchema,
     className: z.string().trim().max(60).optional().or(z.literal('')),
     majorName: z.string().trim().max(100).optional().or(z.literal('')),
     phone: z
@@ -67,12 +100,9 @@ export const registerSchema = z
       .optional()
       .or(z.literal('')),
     hasZalo: z.boolean().optional().default(false),
-    email: z.string().trim().email('Email không hợp lệ').max(120).optional().or(z.literal('')),
-    password: z.string().min(8, 'Mật khẩu cần ít nhất 8 ký tự').max(128, 'Mật khẩu quá dài'),
+    password: passwordPolicySchema,
     confirmPassword: z.string(),
-    verificationMethod: z.enum(['card', 'email']).optional().default('card'),
-    cardVerified: z.boolean().optional().default(false),
-    emailCode: z.string().trim().optional().or(z.literal('')),
+    emailCode: otpCodeSchema,
   })
   .superRefine((data, ctx) => {
     if (data.password !== data.confirmPassword) {
@@ -80,21 +110,6 @@ export const registerSchema = z
         code: z.ZodIssueCode.custom,
         path: ['confirmPassword'],
         message: 'Xác nhận mật khẩu không khớp',
-      });
-    }
-    if (data.verificationMethod === 'email') {
-      if (!/^\d{6}$/.test(data.emailCode || '')) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['emailCode'],
-          message: 'Vui lòng nhập mã xác nhận gồm đúng 6 chữ số từ email trường',
-        });
-      }
-    } else if (data.cardVerified !== true) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['cardVerified'],
-        message: 'Cần hoàn tất đối chiếu thẻ sinh viên trước khi đăng ký',
       });
     }
   });
@@ -118,7 +133,7 @@ export const updateProfileSchema = z.object({
 export const changePasswordSchema = z
   .object({
     currentPassword: z.string().min(1, 'Vui lòng nhập mật khẩu hiện tại').max(128),
-    newPassword: z.string().min(8, 'Mật khẩu mới cần ít nhất 8 ký tự').max(128),
+    newPassword: passwordPolicySchema,
     confirmPassword: z.string(),
   })
   .refine((data) => data.newPassword === data.confirmPassword, {

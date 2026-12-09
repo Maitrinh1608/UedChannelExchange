@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AppContextEnv, PricingRule } from '../../types';
 import { requireAdmin, requireStaff } from '../../lib/auth';
 import { generateId, hashPassword } from '../../lib/crypto';
-import { normalizeVietnameseText } from '../../lib/card-matcher';
+import { normalizeVietnameseText } from '../../lib/text';
 import { issueResetCodeForUser } from '../../lib/reset-code';
 import { enforceRateRules, RATE_LIMIT_POLICIES } from '../../lib/rate-limit';
 

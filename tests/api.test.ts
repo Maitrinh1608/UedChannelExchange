@@ -3,7 +3,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../apps/api/src/index';
-import { hashPassword } from '../apps/api/src/lib/crypto';
+import { generateId, hashPassword } from '../apps/api/src/lib/crypto';
+import { hashEmailOtp } from '../apps/api/src/lib/job-crypto';
 import { processBackgroundJobs } from '../apps/api/src/lib/background-jobs';
 import { setEmailTestSender } from '../apps/api/src/lib/email-provider';
 import { setRedisTestRunner } from '../apps/api/src/lib/redis';
@@ -102,8 +103,23 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       LOCAL_STORAGE_FALLBACK: 'true',
       SUPABASE_LISTING_BUCKET: 'ued-listing-images',
       SUPABASE_EVIDENCE_BUCKET: 'ued-report-evidence',
+      LEGACY_STUDENT_RESET_ENABLED: 'true',
     };
   });
+
+  async function seedRegistrationOtp(studentId: string, otp: string) {
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    const codeId = generateId();
+    const codeHash = await hashEmailOtp(env, 'register', studentId, codeId, otp);
+    sqlite
+      .prepare(
+        `INSERT INTO registration_email_codes (
+          id, student_id, school_email, code_hash, failed_attempts, expires_at, request_ip, created_at
+        ) VALUES (?, ?, ?, ?, 0, ?, '127.0.0.1', ?)`
+      )
+      .run(codeId, studentId, `${studentId}@ued.udn.vn`, codeHash, expiresAt, nowIso);
+  }
 
   async function req(
     pathStr: string,
@@ -155,6 +171,7 @@ describe('UedChannelExchange API End-to-End Integration', () => {
   });
 
   it('2. Student registration, profile update, avatar upload, password change, and Admin creates Manager', async () => {
+    await seedRegistrationOtp('0001202601', '012345');
     const regA = await req('/api/auth/register', {
       method: 'POST',
       json: {
@@ -164,17 +181,21 @@ describe('UedChannelExchange API End-to-End Integration', () => {
         majorName: 'Công nghệ thông tin',
         phone: '0905123456',
         hasZalo: true,
-        email: 'minhanh@ued.udn.vn',
         password: 'Password123!',
         confirmPassword: 'Password123!',
-        cardVerified: true,
+        emailCode: '012345',
         role: 'admin', // attempt escalation
       },
     });
     expect(regA.status).toBe(201);
-    const bodyA = (await regA.json()) as { user: { role: string; studentId: string; className: string; hasZalo: boolean } };
+    const bodyA = (await regA.json()) as {
+      user: { role: string; studentId: string; className: string; hasZalo: boolean; email: string; emailVerified: boolean; cardVerified: boolean };
+    };
     expect(bodyA.user.role).toBe('student');
     expect(bodyA.user.studentId).toBe('0001202601');
+    expect(bodyA.user.email).toBe('0001202601@ued.udn.vn');
+    expect(bodyA.user.emailVerified).toBe(true);
+    expect(bodyA.user.cardVerified).toBe(false);
     expect(bodyA.user.className).toBe('24CNTT');
     expect(bodyA.user.hasZalo).toBe(true);
     studentACookie = extractCookie(regA);
@@ -196,7 +217,7 @@ describe('UedChannelExchange API End-to-End Integration', () => {
         majorName: 'Công nghệ thông tin',
         phone: '0905999888',
         hasZalo: true,
-        email: 'minhanh@ued.udn.vn',
+        email: '0001202601@ued.udn.vn',
         avatarAttachmentId: avatarId,
       },
     });
@@ -229,7 +250,8 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     expect(loginByStudentId.status).toBe(200);
     studentACookie = extractCookie(loginByStudentId);
 
-    // Register Student B and Student C
+    // Register Student B and Student C via school email OTP
+    await seedRegistrationOtp('0001202602', '022222');
     const regB = await req('/api/auth/register', {
       method: 'POST',
       json: {
@@ -237,12 +259,13 @@ describe('UedChannelExchange API End-to-End Integration', () => {
         studentId: '0001202602',
         password: 'Password123!',
         confirmPassword: 'Password123!',
-        cardVerified: true,
+        emailCode: '022222',
       },
     });
     expect(regB.status).toBe(201);
     studentBCookie = extractCookie(regB);
 
+    await seedRegistrationOtp('0001202603', '033333');
     const regC = await req('/api/auth/register', {
       method: 'POST',
       json: {
@@ -250,7 +273,7 @@ describe('UedChannelExchange API End-to-End Integration', () => {
         studentId: '0001202603',
         password: 'Password123!',
         confirmPassword: 'Password123!',
-        cardVerified: true,
+        emailCode: '033333',
       },
     });
     expect(regC.status).toBe(201);
@@ -677,7 +700,7 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     expect(blockedNew.status).toBe(400);
   });
 
-  it('8. Forgot password & 6-digit reset code: RBAC, 5-attempt limit, expiry, single-use, session revocation, lock preserved', async () => {
+  it('8. Forgot password: Admin->Manager reset code & Student email-verified blocked from Manager reset', async () => {
     // Admin sets supportContact
     expect(
       (
@@ -696,86 +719,37 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     expect((await req(`/api/manager/students/${managerId}/reset-code`, { method: 'POST', cookie: managerCookie })).status).toBe(403);
     expect((await req(`/api/admin/managers/${studentCId}/reset-code`, { method: 'POST', cookie: adminCookie })).status).toBe(404);
 
-    // Lock Student C first, then issue reset code -> verify resetting password does NOT unlock account
-    await req(`/api/manager/students/${studentCId}/lock`, {
-      method: 'PATCH',
-      cookie: managerCookie,
-      json: { locked: true, reason: 'Kiểm tra giữ nguyên trạng thái khóa khi đổi mật khẩu.' },
-    });
+    // Email-verified student (Student C) is blocked from Manager legacy reset API (403)
+    expect((await req(`/api/manager/students/${studentCId}/reset-code`, { method: 'POST', cookie: managerCookie })).status).toBe(403);
+    expect((await req(`/api/manager/students/${studentCId}/force-reset-password`, { method: 'POST', cookie: managerCookie })).status).toBe(403);
 
-    // Manager issues 6-digit code for Student C
-    const issue1 = await req(`/api/manager/students/${studentCId}/reset-code`, {
+    // Admin issues reset code for Manager -> test 5 wrong attempts, 6-digit code login block, then successful reset & old session revocation
+    const mgrIssue1 = await req(`/api/admin/managers/${managerId}/reset-code`, {
       method: 'POST',
-      cookie: managerCookie,
+      cookie: adminCookie,
     });
-    expect(issue1.status).toBe(200);
-    const code1 = ((await issue1.json()) as { code: string }).code;
-    expect(code1).toMatch(/^\d{6}$/);
+    expect(mgrIssue1.status).toBe(200);
+    const mgrCode1 = ((await mgrIssue1.json()) as { code: string }).code;
+    expect(mgrCode1).toMatch(/^\d{6}$/);
 
     // 6-digit code CANNOT be used at normal /api/auth/login
     expect(
-      (await req('/api/auth/login', { method: 'POST', json: { studentId: '0001202603', password: code1 } })).status
+      (await req('/api/auth/login', { method: 'POST', json: { studentId: 'mgr-quan-ly-ktx-ued', password: mgrCode1 } })).status
     ).toBe(401);
 
-    // 5 wrong attempts invalidate code1
+    // 5 wrong attempts invalidate mgrCode1
     for (let i = 0; i < 5; i++) {
       const bad = await req('/api/auth/reset-password/verify', {
         method: 'POST',
-        json: { identifier: '0001202603', code: code1 === '999999' ? '000000' : '999999' },
+        json: { identifier: 'mgr-quan-ly-ktx-ued', code: mgrCode1 === '999999' ? '000000' : '999999' },
       });
       expect(bad.status).toBe(400);
     }
-    // Even the real code1 is now revoked
     expect(
-      (await req('/api/auth/reset-password/verify', { method: 'POST', json: { identifier: '0001202603', code: code1 } })).status
+      (await req('/api/auth/reset-password/verify', { method: 'POST', json: { identifier: 'mgr-quan-ly-ktx-ued', code: mgrCode1 } })).status
     ).toBe(400);
 
-    // Re-issue a fresh code for Student C, and test expiry check
-    const issue2 = await req(`/api/manager/students/${studentCId}/reset-code`, {
-      method: 'POST',
-      cookie: managerCookie,
-    });
-    const code2 = ((await issue2.json()) as { code: string }).code;
-
-    // Verify code2 -> get resetToken -> confirm new password
-    const verRes = await req('/api/auth/reset-password/verify', {
-      method: 'POST',
-      json: { identifier: '0001202603', code: code2 },
-    });
-    expect(verRes.status).toBe(200);
-    const resetToken = ((await verRes.json()) as { resetToken: string }).resetToken;
-
-    const confRes = await req('/api/auth/reset-password/confirm', {
-      method: 'POST',
-      json: {
-        resetToken,
-        newPassword: 'ResetSuccess@2026',
-        confirmPassword: 'ResetSuccess@2026',
-      },
-    });
-    expect(confRes.status).toBe(200);
-
-    // Reusing code2 fails
-    expect(
-      (await req('/api/auth/reset-password/verify', { method: 'POST', json: { identifier: '0001202603', code: code2 } })).status
-    ).toBe(400);
-
-    // Student C is STILL locked -> login returns 403
-    expect(
-      (await req('/api/auth/login', { method: 'POST', json: { studentId: '0001202603', password: 'ResetSuccess@2026' } })).status
-    ).toBe(403);
-
-    // Unlock Student C -> now logs in with NEW password!
-    await req(`/api/manager/students/${studentCId}/lock`, {
-      method: 'PATCH',
-      cookie: managerCookie,
-      json: { locked: false },
-    });
-    expect(
-      (await req('/api/auth/login', { method: 'POST', json: { studentId: '0001202603', password: 'ResetSuccess@2026' } })).status
-    ).toBe(200);
-
-    // Admin issues reset code for Manager -> Manager resets password -> old session revoked
+    // Admin issues fresh code for Manager -> Manager resets password -> old session revoked
     const mgrIssue = await req(`/api/admin/managers/${managerId}/reset-code`, {
       method: 'POST',
       cookie: adminCookie,
@@ -786,6 +760,7 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       method: 'POST',
       json: { identifier: 'mgr-quan-ly-ktx-ued', code: mgrCode },
     });
+    expect(mgrVer.status).toBe(200);
     const mgrToken = ((await mgrVer.json()) as { resetToken: string }).resetToken;
     expect(
       (
@@ -800,16 +775,14 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       ).status
     ).toBe(200);
 
+    // Reusing mgrCode fails
+    expect(
+      (await req('/api/auth/reset-password/verify', { method: 'POST', json: { identifier: 'mgr-quan-ly-ktx-ued', code: mgrCode } })).status
+    ).toBe(400);
+
     // Old managerCookie session was revoked!
     const oldMe = (await (await req('/api/auth/me', { cookie: managerCookie })).json()) as { user: unknown };
     expect(oldMe.user).toBeNull();
-
-    // Expired code rejected
-    const expIssue = await req(`/api/manager/students/${studentCId}/reset-code`, {
-      method: 'POST',
-      cookie: managerCookie, // revoked -> 401
-    });
-    expect(expIssue.status).toBe(401);
   });
 
   it('9. Item conditions CRUD, migration preservation, disabled condition edit retention, and Manager rename', async () => {
@@ -1108,38 +1081,59 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     });
     const freshMgrCookie = extractCookie(mgrLogin);
 
-    // Student A logs in with current password
-    const stuALogin1 = await req('/api/auth/login', {
+    // Seed legacy OCR student (email_verified = 0, card_verified = 1) to test controlled transition gating
+    const legacyHash = await hashPassword('LegacyOcr@123');
+    const legacyId = 'legacy-ocr-student-1';
+    const nowLegacy = new Date().toISOString();
+    sqlite
+      .prepare(
+        `INSERT INTO users (id, student_id, username, full_name, password_hash, role, card_verified, card_verified_at, email_verified, is_demo, is_locked, created_at, updated_at)
+         VALUES (?, '0001202699', NULL, 'Sinh viên OCR cũ', ?, 'student', 1, ?, 0, 0, 0, ?, ?)`
+      )
+      .run(legacyId, legacyHash, nowLegacy, nowLegacy, nowLegacy);
+
+    const legLogin1 = await req('/api/auth/login', {
       method: 'POST',
-      json: { studentId: '0001202601', password: 'NewPassword123!' },
+      json: { studentId: '0001202699', password: 'LegacyOcr@123' },
     });
-    expect(stuALogin1.status).toBe(200);
-    const stuACookie1 = extractCookie(stuALogin1);
-    const stuAId = ((await stuALogin1.json()) as { user: { id: string } }).user.id;
+    expect(legLogin1.status).toBe(200);
+    const legCookie1 = extractCookie(legLogin1);
 
     // Student cannot call force-reset-password
     expect(
       (
-        await req(`/api/manager/students/${stuAId}/force-reset-password`, {
+        await req(`/api/manager/students/${legacyId}/force-reset-password`, {
           method: 'POST',
-          cookie: stuACookie1,
+          cookie: legCookie1,
         })
       ).status
     ).toBe(403);
 
-    // A. Issue reset code only -> old session & old password still work until reset confirm
-    const issueRes = await req(`/api/manager/students/${stuAId}/reset-code`, {
+    // When LEGACY_STUDENT_RESET_ENABLED = 'false', even legacy unverified student gets 403
+    env.LEGACY_STUDENT_RESET_ENABLED = 'false';
+    expect(
+      (
+        await req(`/api/manager/students/${legacyId}/reset-code`, {
+          method: 'POST',
+          cookie: freshMgrCookie,
+        })
+      ).status
+    ).toBe(403);
+    env.LEGACY_STUDENT_RESET_ENABLED = 'true';
+
+    // A. Issue reset code only for legacy OCR account -> old session & old password still work until reset confirm
+    const issueRes = await req(`/api/manager/students/${legacyId}/reset-code`, {
       method: 'POST',
       cookie: freshMgrCookie,
     });
     expect(issueRes.status).toBe(200);
-    const meStillOk = (await (await req('/api/auth/me', { cookie: stuACookie1 })).json()) as {
+    const meStillOk = (await (await req('/api/auth/me', { cookie: legCookie1 })).json()) as {
       user: { id: string } | null;
     };
-    expect(meStillOk.user?.id).toBe(stuAId);
+    expect(meStillOk.user?.id).toBe(legacyId);
 
-    // B. Force reset immediately -> invalidates old password, revokes all sessions, issues new 6-digit code
-    const forceRes = await req(`/api/manager/students/${stuAId}/force-reset-password`, {
+    // B. Force reset immediately for legacy OCR account -> invalidates old password, revokes all sessions, issues new 6-digit code
+    const forceRes = await req(`/api/manager/students/${legacyId}/force-reset-password`, {
       method: 'POST',
       cookie: freshMgrCookie,
     });
@@ -1148,7 +1142,7 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     expect(forceData.code).toMatch(/^\d{6}$/);
 
     // Old session is immediately revoked
-    const meRevoked = (await (await req('/api/auth/me', { cookie: stuACookie1 })).json()) as {
+    const meRevoked = (await (await req('/api/auth/me', { cookie: legCookie1 })).json()) as {
       user: unknown;
     };
     expect(meRevoked.user).toBeNull();
@@ -1156,12 +1150,12 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     // Old password login is immediately rejected (403 PASSWORD_RESET_REQUIRED)
     const oldPwLogin = await req('/api/auth/login', {
       method: 'POST',
-      json: { studentId: '0001202601', password: 'NewPassword123!' },
+      json: { studentId: '0001202699', password: 'LegacyOcr@123' },
     });
     expect(oldPwLogin.status).toBe(403);
 
     // Re-issuing a code does not restore old password
-    const reissueRes = await req(`/api/manager/students/${stuAId}/reset-code`, {
+    const reissueRes = await req(`/api/manager/students/${legacyId}/reset-code`, {
       method: 'POST',
       cookie: freshMgrCookie,
     });
@@ -1171,13 +1165,13 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     // Old force-reset code is now revoked, only new reissued code works
     const verifyOldCode = await req('/api/auth/reset-password/verify', {
       method: 'POST',
-      json: { identifier: '0001202601', code: forceData.code },
+      json: { identifier: '0001202699', code: forceData.code },
     });
     expect(verifyOldCode.status).toBe(400);
 
     const verifyNewCode = await req('/api/auth/reset-password/verify', {
       method: 'POST',
-      json: { identifier: '0001202601', code: reissueCode },
+      json: { identifier: '0001202699', code: reissueCode },
     });
     expect(verifyNewCode.status).toBe(200);
     const resetToken = ((await verifyNewCode.json()) as { resetToken: string }).resetToken;
@@ -1195,53 +1189,66 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     // New password logs in successfully
     const newPwLogin = await req('/api/auth/login', {
       method: 'POST',
-      json: { studentId: '0001202601', password: 'StudentNewPass@456' },
+      json: { studentId: '0001202699', password: 'StudentNewPass@456' },
     });
     expect(newPwLogin.status).toBe(200);
 
-    // Force reset on a locked student preserves is_locked = 1
-    await req(`/api/manager/students/${stuAId}/lock`, {
+    // Force reset on a locked legacy student preserves is_locked = 1
+    await req(`/api/manager/students/${legacyId}/lock`, {
       method: 'PATCH',
       cookie: freshMgrCookie,
       json: { locked: true, reason: 'Kiểm tra giữ trạng thái khóa khi reset' },
     });
-    const forceLockedRes = await req(`/api/manager/students/${stuAId}/force-reset-password`, {
+    const forceLockedRes = await req(`/api/manager/students/${legacyId}/force-reset-password`, {
       method: 'POST',
       cookie: freshMgrCookie,
     });
     expect(forceLockedRes.status).toBe(200);
     const lockedRow = sqlite
       .prepare('SELECT is_locked, password_hash FROM users WHERE id = ?')
-      .get(stuAId) as { is_locked: number; password_hash: string };
+      .get(legacyId) as { is_locked: number; password_hash: string };
     expect(lockedRow.is_locked).toBe(1);
     expect(lockedRow.password_hash).toBe('PASSWORD_RESET_REQUIRED');
 
-    // Unlock student back
-    await req(`/api/manager/students/${stuAId}/lock`, {
+    // Unlock student back & restore studentACookie check
+    await req(`/api/manager/students/${legacyId}/lock`, {
       method: 'PATCH',
       cookie: freshMgrCookie,
       json: { locked: false },
     });
+    // Also clean up password_hash of legacy student if needed later (leave separate from studentA)
+    const stuACheck = (await (await req('/api/auth/me', { cookie: studentACookie })).json()) as {
+      user: { id: string } | null;
+    };
+    expect(stuACheck.user).not.toBeNull();
 
-    // Audit logs recorded both issue_code and force_reset
+    // Audit logs recorded both issue_code and force_reset for legacyId
     const audits = sqlite
       .prepare(
         'SELECT actor_id, target_user_id, action_type FROM password_reset_audit_logs WHERE target_user_id = ? ORDER BY created_at ASC'
       )
-      .all(stuAId) as Array<{ actor_id: string; target_user_id: string; action_type: string }>;
+      .all(legacyId) as Array<{ actor_id: string; target_user_id: string; action_type: string }>;
     expect(audits.some((a) => a.action_type === 'issue_code')).toBe(true);
     expect(audits.filter((a) => a.action_type === 'force_reset').length).toBe(2);
   });
 
-  it('14. Dual registration verification (school email OTP vs OCR card), concurrency guard & non-enumeration', async () => {
-    // When EMAIL_VERIFICATION_ENABLED is not enabled, /register/email-code returns 503 advising OCR fallback
+  it('14. Email-only registration OTP, concurrency guard, cross-purpose isolation & non-enumeration', async () => {
+    // When EMAIL_VERIFICATION_ENABLED is not enabled, /register/email-code returns 503
     const disabledRes = await req('/api/auth/register/email-code', {
       method: 'POST',
       json: { studentId: '0009998888' },
     });
     expect(disabledRes.status).toBe(503);
-    const disabledData = (await disabledRes.json()) as { fallbackToOcr?: boolean };
-    expect(disabledData.fallbackToOcr).toBe(true);
+
+    // Non-digit studentId is rejected strictly
+    expect(
+      (
+        await req('/api/auth/register/email-code', {
+          method: 'POST',
+          json: { studentId: 'SV999888' },
+        })
+      ).status
+    ).toBe(400);
 
     // Enable in-memory Redis + Email Test Sender + server secrets for verification testing
     const kv = new Map<string, { val: string; expMs: number | null }>();
@@ -1387,7 +1394,6 @@ describe('UedChannelExchange API End-to-End Integration', () => {
           studentId: '0009998888',
           password: 'EmailUser@2026',
           confirmPassword: 'EmailUser@2026',
-          verificationMethod: 'email',
           emailCode: firstOtp === activeOtp ? '000000' : firstOtp,
         },
       });
@@ -1404,14 +1410,13 @@ describe('UedChannelExchange API End-to-End Integration', () => {
               studentId: '0009998888',
               password: 'EmailUser@2026',
               confirmPassword: 'EmailUser@2026',
-              verificationMethod: 'email',
               emailCode: '999999',
             },
           })
         )
       );
 
-      // Even the correct OTP fails once failed_attempts reached 5 (Wait: 1 wrong earlier + 5 concurrent = revoked!)
+      // Even the correct OTP fails once failed_attempts reached 5
       const lockedOtpRes = await req('/api/auth/register', {
         method: 'POST',
         headers: { 'cf-connecting-ip': '10.1.0.99' },
@@ -1420,7 +1425,6 @@ describe('UedChannelExchange API End-to-End Integration', () => {
           studentId: '0009998888',
           password: 'EmailUser@2026',
           confirmPassword: 'EmailUser@2026',
-          verificationMethod: 'email',
           emailCode: activeOtp,
         },
       });
@@ -1435,6 +1439,16 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       expect(sendRes3.status).toBe(202);
       const freshOtp = sentEmails[2].otp;
 
+      // Cross-purpose isolation: registration OTP cannot be used in forgot-password/verify
+      expect(
+        (
+          await req('/api/auth/forgot-password/verify', {
+            method: 'POST',
+            json: { studentId: '0009998888', code: freshOtp },
+          })
+        ).status
+      ).toBe(400);
+
       const [r1, r2] = await Promise.all([
         req('/api/auth/register', {
           method: 'POST',
@@ -1444,7 +1458,6 @@ describe('UedChannelExchange API End-to-End Integration', () => {
             studentId: '0009998888',
             password: 'EmailUser@2026',
             confirmPassword: 'EmailUser@2026',
-            verificationMethod: 'email',
             emailCode: freshOtp,
           },
         }),
@@ -1456,7 +1469,6 @@ describe('UedChannelExchange API End-to-End Integration', () => {
             studentId: '0009998888',
             password: 'EmailUser@2026',
             confirmPassword: 'EmailUser@2026',
-            verificationMethod: 'email',
             emailCode: freshOtp,
           },
         }),
@@ -1494,7 +1506,6 @@ describe('UedChannelExchange API End-to-End Integration', () => {
           studentId: '0009998888',
           password: 'EmailUser@2026',
           confirmPassword: 'EmailUser@2026',
-          verificationMethod: 'email',
           emailCode: freshOtp,
         },
       });
@@ -1605,7 +1616,7 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       expect(statusRes.status).toBe(200);
       expect(((await statusRes.json()) as { status: string }).status).toBe('accepted');
 
-      // Redis outage: LPUSH fails -> returns 503 with fallbackToOcr=true & cancels OTP so no delayed burst!
+      // Redis outage: LPUSH fails -> returns 503 & cancels OTP so no delayed burst!
       failRedis = true;
       const outageRes = await req('/api/auth/register/email-code', {
         method: 'POST',
@@ -1613,15 +1624,13 @@ describe('UedChannelExchange API End-to-End Integration', () => {
         json: { studentId: '0007776662' },
       });
       expect(outageRes.status).toBe(503);
-      const outageData = (await outageRes.json()) as { fallbackToOcr?: boolean };
-      expect(outageData.fallbackToOcr).toBe(true);
 
       // When Redis recovers, draining does NOT burst the outage OTP
       failRedis = false;
       const afterRecover = await processBackgroundJobs(env, 10);
       expect(afterRecover.accepted).toBe(0);
 
-      // Simulate reaching daily quota (5/5) -> API returns 429 + exact Vietnamese message and /api/config reflects emailDailyQuotaReached=true
+      // Simulate reaching daily quota (5/5) -> API returns 429 + clean quota error message (NO OCR fallback)
       const todayKey = `quota:email:${new Date().toISOString().slice(0, 10)}`;
       kv.set(todayKey, { val: '5', expMs: Date.now() + 3600_000 });
       const quotaRes = await req('/api/auth/register/email-code', {
@@ -1631,9 +1640,7 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       });
       expect(quotaRes.status).toBe(429);
       const quotaBody = (await quotaRes.json()) as { error: string };
-      expect(quotaBody.error).toBe(
-        'Đã hết lượt gửi mã hôm nay. Bạn có thể đăng ký ngay bằng cách đối chiếu thẻ sinh viên.'
-      );
+      expect(quotaBody.error).toBe('Đã hết lượt gửi mã hôm nay. Vui lòng quay lại vào ngày mai.');
       const cfgQuota = (await (await req('/api/config')).json()) as {
         emailDailyQuotaReached?: boolean;
       };
@@ -1660,7 +1667,7 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     expect(loginOk.headers.get('x-content-type-options')).toBe('nosniff');
     expect(loginOk.headers.get('x-frame-options')).toBe('DENY');
     expect(loginOk.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
-    expect(loginOk.headers.get('permissions-policy')).toContain('camera=(self)');
+    expect(loginOk.headers.get('permissions-policy')).toContain('camera=()');
 
     // Cross-origin CSRF attempt rejected with 403
     const csrfBadOrigin = await req('/api/listings', {
@@ -1961,6 +1968,227 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       env.GMAIL_CLIENT_ID = '';
       env.GMAIL_CLIENT_SECRET = '';
       env.GMAIL_REFRESH_TOKEN = '';
+    }
+  });
+
+  it('18. Student Forgot Password via school email OTP, cross-purpose isolation & legacy OCR profile verification', async () => {
+    const kv = new Map<string, { val: string; expMs: number | null }>();
+    const lists = new Map<string, string[]>();
+    const sentEmails: Array<{ to: string; otp: string; dedupeKey: string; purpose?: string }> = [];
+
+    setRedisTestRunner({
+      async exec(commands: unknown[][]) {
+        return commands.map((cmd) => {
+          const op = String(cmd[0]).toUpperCase();
+          if (op === 'PING') return 'PONG';
+          if (op === 'EVAL') {
+            const script = String(cmd[1]);
+            const key = String(cmd[3]);
+            const arg1 = String(cmd[4]);
+            if (script.includes('INCR')) {
+              const now = Date.now();
+              const cur = kv.get(key);
+              if (!cur || (cur.expMs !== null && cur.expMs <= now)) {
+                const ttl = Number(arg1);
+                kv.set(key, { val: '1', expMs: now + ttl * 1000 });
+                return [1, ttl];
+              }
+              const next = (Number(cur.val) || 0) + 1;
+              kv.set(key, { val: String(next), expMs: cur.expMs });
+              return [next, Number(arg1)];
+            }
+            const cur = kv.get(key);
+            if (cur && cur.val === arg1) {
+              kv.delete(key);
+              return 1;
+            }
+            return 0;
+          }
+          if (op === 'GET') {
+            const cur = kv.get(String(cmd[1]));
+            return cur && (cur.expMs === null || cur.expMs > Date.now()) ? cur.val : null;
+          }
+          if (op === 'TTL') return 60;
+          if (op === 'DEL') {
+            kv.delete(String(cmd[1]));
+            return 1;
+          }
+          if (op === 'LPUSH') {
+            const k = String(cmd[1]);
+            const arr = lists.get(k) || [];
+            arr.unshift(String(cmd[2]));
+            lists.set(k, arr);
+            return arr.length;
+          }
+          if (op === 'RPOP') {
+            const k = String(cmd[1]);
+            const arr = lists.get(k) || [];
+            return arr.pop() ?? null;
+          }
+          if (op === 'SET') {
+            const k = String(cmd[1]);
+            const cur = kv.get(k);
+            if (cur && (cur.expMs === null || cur.expMs > Date.now())) return null;
+            kv.set(k, { val: String(cmd[2]), expMs: Date.now() + Number(cmd[5] || 30000) });
+            return 'OK';
+          }
+          return null;
+        });
+      },
+    });
+    setEmailTestSender(async (mail) => {
+      sentEmails.push(mail);
+      return { ok: true, messageId: `fp-msg-${sentEmails.length}` };
+    });
+
+    env.EMAIL_VERIFICATION_ENABLED = 'true';
+    env.EMAIL_DOMAIN = 'ued.udn.vn';
+    env.EMAIL_DAILY_QUOTA = '90';
+    env.REGISTRATION_OTP_SECRET = 'test-reg-otp-secret';
+    env.QUEUE_ENCRYPTION_KEY = 'test-queue-aes-secret';
+
+    try {
+      // Unknown studentId still returns 202 without sending email (non-enumeration)
+      const unk = await req('/api/auth/forgot-password/email-code', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '10.7.7.1' },
+        json: { studentId: '0000000999' },
+      });
+      expect(unk.status).toBe(202);
+      expect(sentEmails.length).toBe(0);
+
+      // Logged-in email-verified student 0009998888 keeps old session until confirm
+      const loginBefore = await req('/api/auth/login', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '10.7.7.2' },
+        json: { studentId: '0009998888', password: 'EmailUser@2026' },
+      });
+      expect(loginBefore.status).toBe(200);
+      const oldStuCookie = extractCookie(loginBefore);
+
+      const fpSend = await req('/api/auth/forgot-password/email-code', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '10.7.7.2' },
+        json: { studentId: '0009998888' },
+      });
+      expect(fpSend.status).toBe(202);
+      expect(sentEmails.length).toBe(1);
+      const fpOtp = sentEmails[0].otp;
+      expect(sentEmails[0].to).toBe('0009998888@ued.udn.vn');
+
+      // Session and old password still work BEFORE confirm
+      expect(
+        ((await (await req('/api/auth/me', { cookie: oldStuCookie })).json()) as { user: unknown }).user
+      ).not.toBeNull();
+
+      // Forgot-password OTP CANNOT be used for /register
+      expect(
+        (
+          await req('/api/auth/register', {
+            method: 'POST',
+            headers: { 'cf-connecting-ip': '10.7.7.3' },
+            json: {
+              fullName: 'Hack',
+              studentId: '0009998888',
+              password: 'NewPass@2026',
+              confirmPassword: 'NewPass@2026',
+              emailCode: fpOtp,
+            },
+          })
+        ).status
+      ).toBe(400);
+
+      // Verify forgot-password OTP -> returns resetToken, old session STILL valid before confirm
+      const fpVer = await req('/api/auth/forgot-password/verify', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '10.7.7.4' },
+        json: { studentId: '0009998888', code: fpOtp },
+      });
+      expect(fpVer.status).toBe(200);
+      const { resetToken } = (await fpVer.json()) as { resetToken: string };
+      expect(
+        ((await (await req('/api/auth/me', { cookie: oldStuCookie })).json()) as { user: unknown }).user
+      ).not.toBeNull();
+
+      // Confirm new password -> succeeds & revokes old sessions!
+      const fpConf = await req('/api/auth/forgot-password/confirm', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '10.7.7.5' },
+        json: {
+          resetToken,
+          newPassword: 'ForgotDone@2026',
+          confirmPassword: 'ForgotDone@2026',
+        },
+      });
+      expect(fpConf.status).toBe(200);
+
+      // Old session revoked + old password rejected + new password accepted
+      expect(
+        ((await (await req('/api/auth/me', { cookie: oldStuCookie })).json()) as { user: unknown }).user
+      ).toBeNull();
+      expect(
+        (
+          await req('/api/auth/login', {
+            method: 'POST',
+            headers: { 'cf-connecting-ip': '10.7.7.6' },
+            json: { studentId: '0009998888', password: 'EmailUser@2026' },
+          })
+        ).status
+      ).toBe(401);
+      expect(
+        (
+          await req('/api/auth/login', {
+            method: 'POST',
+            headers: { 'cf-connecting-ip': '10.7.7.7' },
+            json: { studentId: '0009998888', password: 'ForgotDone@2026' },
+          })
+        ).status
+      ).toBe(200);
+
+      // Legacy OCR student (0001202688) verifies school email in /profile
+      const legHash = await hashPassword('LegacyProfile@123');
+      const nowLeg = new Date().toISOString();
+      const legId = 'legacy-profile-verify-1';
+      sqlite
+        .prepare(
+          `INSERT INTO users (id, student_id, username, full_name, password_hash, role, card_verified, card_verified_at, email_verified, is_demo, is_locked, created_at, updated_at)
+           VALUES (?, '0001202688', NULL, 'Sinh viên OCR Hồ sơ', ?, 'student', 1, ?, 0, 0, 0, ?, ?)`
+        )
+        .run(legId, legHash, nowLeg, nowLeg, nowLeg);
+
+      const legLogin = await req('/api/auth/login', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '10.7.7.8' },
+        json: { studentId: '0001202688', password: 'LegacyProfile@123' },
+      });
+      expect(legLogin.status).toBe(200);
+      const legCookie = extractCookie(legLogin);
+
+      const profOtpSend = await req('/api/auth/profile/email-code', {
+        method: 'POST',
+        cookie: legCookie,
+        headers: { 'cf-connecting-ip': '10.7.7.8' },
+      });
+      expect(profOtpSend.status).toBe(202);
+      expect(sentEmails.length).toBe(2);
+      expect(sentEmails[1].to).toBe('0001202688@ued.udn.vn');
+
+      const profVerifyRes = await req('/api/auth/profile/verify-email', {
+        method: 'POST',
+        cookie: legCookie,
+        headers: { 'cf-connecting-ip': '10.7.7.8' },
+        json: { code: sentEmails[1].otp },
+      });
+      expect(profVerifyRes.status).toBe(200);
+      const profBody = (await profVerifyRes.json()) as {
+        user: { emailVerified: boolean; email: string };
+      };
+      expect(profBody.user.emailVerified).toBe(true);
+      expect(profBody.user.email).toBe('0001202688@ued.udn.vn');
+    } finally {
+      setRedisTestRunner(null);
+      setEmailTestSender(null);
+      env.EMAIL_VERIFICATION_ENABLED = 'false';
     }
   });
 });

@@ -1,10 +1,12 @@
 import type { Env } from '../types';
+import type { EmailOtpPurpose } from './job-crypto';
 import { isRedisConfigured } from './redis';
 
 export interface EmailSendRequest {
   to: string;
   otp: string;
   dedupeKey: string;
+  purpose?: EmailOtpPurpose;
 }
 
 export interface EmailSendResult {
@@ -23,11 +25,24 @@ export function setEmailTestSender(sender: EmailTestSender | null): void {
 }
 
 export function getEmailDomain(env: Env): string {
-  return (env.EMAIL_DOMAIN || 'ued.udn.vn').trim().toLowerCase();
+  const raw = (env.EMAIL_DOMAIN || 'ued.udn.vn').trim().toLowerCase();
+  // Bảo đảm miền cấu hình hợp lệ; mặc định cố định là ued.udn.vn
+  if (raw !== 'ued.udn.vn') {
+    return 'ued.udn.vn';
+  }
+  return raw;
 }
 
 export function buildSchoolEmail(env: Env, studentId: string): string {
-  return `${studentId.trim()}@${getEmailDomain(env)}`;
+  const cleanId = studentId.trim();
+  return `${cleanId}@${getEmailDomain(env)}`;
+}
+
+export function isStrictSchoolEmail(email: string, domain = 'ued.udn.vn'): boolean {
+  const parts = email.trim().toLowerCase().split('@');
+  if (parts.length !== 2) return false;
+  const [local, host] = parts;
+  return /^[0-9]{6,20}$/.test(local) && host === domain.toLowerCase();
 }
 
 export function getEmailDailyQuota(env: Env): number {
@@ -281,7 +296,49 @@ async function sendViaResendApi(
   };
 }
 
-export async function sendRegistrationOtpEmail(
+function buildOtpEmailContent(purpose: EmailOtpPurpose, otp: string): { subject: string; textBody: string } {
+  if (purpose === 'forgot_password') {
+    return {
+      subject: `[UedChannelExchange] Mã đặt lại mật khẩu: ${otp}`,
+      textBody: [
+        'Chào bạn,',
+        '',
+        `Mã xác nhận để đặt lại mật khẩu tài khoản sinh viên UedChannelExchange của bạn là: ${otp}`,
+        'Mã có hiệu lực trong 10 phút, dùng một lần và không chia sẻ cho người khác.',
+        '',
+        'Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này.',
+      ].join('\n'),
+    };
+  }
+
+  if (purpose === 'profile_verify') {
+    return {
+      subject: `[UedChannelExchange] Mã xác nhận email trường: ${otp}`,
+      textBody: [
+        'Chào bạn,',
+        '',
+        `Mã xác nhận email trường cho tài khoản UedChannelExchange của bạn là: ${otp}`,
+        'Mã có hiệu lực trong 10 phút, dùng một lần và không chia sẻ cho người khác.',
+        '',
+        'Nếu bạn không thực hiện thao tác này trong Hồ sơ cá nhân, vui lòng bỏ qua email này.',
+      ].join('\n'),
+    };
+  }
+
+  return {
+    subject: `[UedChannelExchange] Mã xác nhận đăng ký: ${otp}`,
+    textBody: [
+      'Chào bạn,',
+      '',
+      `Mã xác nhận đăng ký tài khoản sinh viên UedChannelExchange của bạn là: ${otp}`,
+      'Mã có hiệu lực trong 10 phút, dùng một lần và không chia sẻ cho người khác.',
+      '',
+      'Nếu bạn không yêu cầu đăng ký, vui lòng bỏ qua email này.',
+    ].join('\n'),
+  };
+}
+
+export async function sendOtpEmail(
   env: Env,
   req: EmailSendRequest
 ): Promise<EmailSendResult> {
@@ -289,15 +346,8 @@ export async function sendRegistrationOtpEmail(
     return testEmailSender(req);
   }
 
-  const subject = `[UedChannelExchange] Mã xác nhận đăng ký: ${req.otp}`;
-  const textBody = [
-    'Chào bạn,',
-    '',
-    `Mã xác nhận đăng ký tài khoản sinh viên UedChannelExchange của bạn là: ${req.otp}`,
-    'Mã có hiệu lực trong 10 phút, dùng một lần và không chia sẻ cho người khác.',
-    '',
-    'Nếu bạn không yêu cầu đăng ký, vui lòng bỏ qua email này.',
-  ].join('\n');
+  const purpose: EmailOtpPurpose = req.purpose || 'register';
+  const { subject, textBody } = buildOtpEmailContent(purpose, req.otp);
 
   const provider = getEmailProvider(env);
   if (provider === 'gmail') {
@@ -305,3 +355,5 @@ export async function sendRegistrationOtpEmail(
   }
   return sendViaResendApi(env, req, subject, textBody);
 }
+
+export const sendRegistrationOtpEmail = sendOtpEmail;

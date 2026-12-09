@@ -1,10 +1,7 @@
 import type { Env } from '../types';
 import { generateId } from './crypto';
-import {
-  getEmailDailyQuota,
-  sendRegistrationOtpEmail,
-} from './email-provider';
-import { decryptJobPayload, encryptJobPayload } from './job-crypto';
+import { getEmailDailyQuota, sendOtpEmail } from './email-provider';
+import { decryptJobPayload, encryptJobPayload, type EmailOtpPurpose } from './job-crypto';
 import { atomicIncrLimit } from './rate-limit';
 import {
   isRedisConfigured,
@@ -16,11 +13,38 @@ import {
 
 const QUEUE_KEY = 'queue:ued:background_jobs';
 
-export interface RegistrationOtpJobPayload {
+export type OtpJobType =
+  | 'send_registration_otp'
+  | 'send_forgot_password_otp'
+  | 'send_profile_verify_otp';
+
+const JOB_TYPE_META: Record<
+  OtpJobType,
+  { purpose: EmailOtpPurpose; table: 'registration_email_codes' | 'email_otp_codes'; dedupePrefix: string }
+> = {
+  send_registration_otp: {
+    purpose: 'register',
+    table: 'registration_email_codes',
+    dedupePrefix: 'reg-otp',
+  },
+  send_forgot_password_otp: {
+    purpose: 'forgot_password',
+    table: 'email_otp_codes',
+    dedupePrefix: 'forgot-otp',
+  },
+  send_profile_verify_otp: {
+    purpose: 'profile_verify',
+    table: 'email_otp_codes',
+    dedupePrefix: 'profile-otp',
+  },
+};
+
+export interface OtpJobPayload {
   codeId: string;
   studentId: string;
   schoolEmail: string;
   otp: string;
+  purpose?: EmailOtpPurpose;
 }
 
 interface BackgroundJobRow {
@@ -51,25 +75,31 @@ export async function buildEncryptedOtpJobInsert(
     otp: string;
     expiresAt: string;
     nowIso: string;
+    jobType?: OtpJobType;
   }
 ) {
+  const jobType: OtpJobType = params.jobType || 'send_registration_otp';
+  const meta = JOB_TYPE_META[jobType];
+
   const encryptedPayload = await encryptJobPayload(env, {
     codeId: params.codeId,
     studentId: params.studentId,
     schoolEmail: params.schoolEmail,
     otp: params.otp,
-  } satisfies RegistrationOtpJobPayload);
+    purpose: meta.purpose,
+  } satisfies OtpJobPayload);
 
-  const dedupeKey = `reg-otp:${params.codeId}`;
+  const dedupeKey = `${meta.dedupePrefix}:${params.codeId}`;
   return db
     .prepare(
       `INSERT INTO background_jobs (
         id, job_type, dedupe_key, ref_id, encrypted_payload, status,
         attempts, max_attempts, next_attempt_at, expires_at, created_at, updated_at
-      ) VALUES (?, 'send_registration_otp', ?, ?, ?, 'outbox', 0, 3, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, 'outbox', 0, 3, ?, ?, ?, ?)`
     )
     .bind(
       params.jobId,
+      jobType,
       dedupeKey,
       params.codeId,
       encryptedPayload,
@@ -83,17 +113,21 @@ export async function buildEncryptedOtpJobInsert(
 export async function pushJobToRedisOrCancel(
   env: Env,
   jobId: string,
-  codeId: string
+  codeId: string,
+  codeTable: 'registration_email_codes' | 'email_otp_codes' = 'registration_email_codes'
 ): Promise<{ queued: boolean }> {
   const nowIso = new Date().toISOString();
+  const revokeSql =
+    codeTable === 'email_otp_codes'
+      ? `UPDATE email_otp_codes SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`
+      : `UPDATE registration_email_codes SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`;
+
   if (!isRedisConfigured(env)) {
     await env.DB.batch([
       env.DB.prepare(
         `UPDATE background_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?`
       ).bind('Hàng chờ Redis chưa khả dụng.', nowIso, jobId),
-      env.DB.prepare(
-        `UPDATE registration_email_codes SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`
-      ).bind(nowIso, codeId),
+      env.DB.prepare(revokeSql).bind(nowIso, codeId),
     ]);
     return { queued: false };
   }
@@ -109,21 +143,22 @@ export async function pushJobToRedisOrCancel(
   } catch (err) {
     const errMsg =
       err instanceof Error ? err.message : 'Không thể xếp hàng gửi email vào Redis.';
-    // Không giữ outbox gửi dồn về sau khi Redis lỗi ở bước gửi OTP tức thời -> hủy mã & báo lỗi rõ để chọn OCR
+    // Hủy mã chờ gửi ngay nếu đẩy hàng chờ Redis lỗi để không phát sinh gửi dồn khi phục hồi
     await env.DB.batch([
       env.DB.prepare(
         `UPDATE background_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?`
       ).bind(errMsg, nowIso, jobId),
-      env.DB.prepare(
-        `UPDATE registration_email_codes SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`
-      ).bind(nowIso, codeId),
+      env.DB.prepare(revokeSql).bind(nowIso, codeId),
     ]);
     console.warn(`[queue] Push failed for job=${jobId}, code cancelled: ${errMsg}`);
     return { queued: false };
   }
 }
 
-async function processSingleJob(env: Env, jobId: string): Promise<'accepted' | 'retrying' | 'failed' | 'cancelled' | 'skipped'> {
+async function processSingleJob(
+  env: Env,
+  jobId: string
+): Promise<'accepted' | 'retrying' | 'failed' | 'cancelled' | 'skipped'> {
   const ownerToken = generateId();
   const lockKey = `lock:job:${jobId}`;
 
@@ -163,7 +198,8 @@ async function processSingleJob(env: Env, jobId: string): Promise<'accepted' | '
       return 'cancelled';
     }
 
-    if (claimed.job_type !== 'send_registration_otp') {
+    const meta = JOB_TYPE_META[claimed.job_type as OtpJobType];
+    if (!meta) {
       await env.DB.prepare(
         `UPDATE background_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?`
       )
@@ -172,9 +208,9 @@ async function processSingleJob(env: Env, jobId: string): Promise<'accepted' | '
       return 'failed';
     }
 
-    let payload: RegistrationOtpJobPayload;
+    let payload: OtpJobPayload;
     try {
-      payload = await decryptJobPayload<RegistrationOtpJobPayload>(env, claimed.encrypted_payload);
+      payload = await decryptJobPayload<OtpJobPayload>(env, claimed.encrypted_payload);
     } catch {
       await env.DB.prepare(
         `UPDATE background_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?`
@@ -184,12 +220,12 @@ async function processSingleJob(env: Env, jobId: string): Promise<'accepted' | '
       return 'failed';
     }
 
-    // Trước khi gửi, kiểm tra mã vẫn còn hiệu lực và chưa bị thay thế hoặc tiêu thụ
-    const codeRow = await env.DB.prepare(
-      `SELECT id, used_at, revoked_at, expires_at
-       FROM registration_email_codes
-       WHERE id = ?`
-    )
+    const codeCheckSql =
+      meta.table === 'email_otp_codes'
+        ? `SELECT id, used_at, revoked_at, expires_at FROM email_otp_codes WHERE id = ?`
+        : `SELECT id, used_at, revoked_at, expires_at FROM registration_email_codes WHERE id = ?`;
+
+    const codeRow = await env.DB.prepare(codeCheckSql)
       .bind(payload.codeId)
       .first<{ id: string; used_at: string | null; revoked_at: string | null; expires_at: string }>();
 
@@ -202,7 +238,7 @@ async function processSingleJob(env: Env, jobId: string): Promise<'accepted' | '
       return 'cancelled';
     }
 
-    // Kiểm tra và cộng quota email toàn hệ thống trước khi thực sự gọi nhà cung cấp (tính cả retry!)
+    // Kiểm tra và cộng quota email toàn hệ thống trước khi thực sự gọi nhà cung cấp (tính cả retry)
     const dayKey = `quota:email:${nowIso.slice(0, 10)}`;
     const dailyQuota = getEmailDailyQuota(env);
     const quotaCheck = await atomicIncrLimit(env, dayKey, 26 * 3600);
@@ -210,19 +246,16 @@ async function processSingleJob(env: Env, jobId: string): Promise<'accepted' | '
       await env.DB.prepare(
         `UPDATE background_jobs SET status = 'failed', attempts = attempts + 1, last_error = ?, updated_at = ? WHERE id = ?`
       )
-        .bind(
-          'Đã hết lượt gửi mã hôm nay. Bạn có thể đăng ký ngay bằng cách đối chiếu thẻ sinh viên.',
-          nowIso,
-          claimed.id
-        )
+        .bind('Đã hết lượt gửi mã hôm nay. Vui lòng thử lại vào ngày mai.', nowIso, claimed.id)
         .run();
       return 'failed';
     }
 
-    const sendRes = await sendRegistrationOtpEmail(env, {
+    const sendRes = await sendOtpEmail(env, {
       to: payload.schoolEmail,
       otp: payload.otp,
       dedupeKey: claimed.dedupe_key,
+      purpose: payload.purpose || meta.purpose,
     });
 
     const doneIso = new Date().toISOString();
@@ -280,7 +313,6 @@ export async function processBackgroundJobs(
   const nowIso = new Date().toISOString();
   const staleIso = new Date(Date.now() - 60_000).toISOString();
 
-  // 1. Dọn các job đã quá hạn hoặc khôi phục job bị kẹt trạng thái 'processing' quá 60s do consumer dừng giữa chừng
   await env.DB.prepare(
     `UPDATE background_jobs
      SET status = 'cancelled', last_error = 'Quá hạn xử lý.', updated_at = ?
@@ -303,7 +335,6 @@ export async function processBackgroundJobs(
   const seenIds = new Set<string>();
   const summary = { processed: 0, accepted: 0, retrying: 0, failed: 0, cancelled: 0 };
 
-  // 2. Lấy job từ Redis queue nếu có
   if (isRedisConfigured(env)) {
     for (let i = 0; i < maxJobs; i++) {
       let jobId: string | null = null;
@@ -324,7 +355,6 @@ export async function processBackgroundJobs(
     }
   }
 
-  // 3. Quét các job đến hạn từ D1 (retrying hoặc outbox còn lại)
   const remainingSlots = Math.max(0, maxJobs - summary.processed);
   if (remainingSlots > 0) {
     const dueRows = await env.DB.prepare(

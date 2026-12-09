@@ -227,6 +227,53 @@ export const api = {
       statusMessage: string;
       updatedAt: string;
     }>(`/auth/register/email-status/${jobId}`),
+  getEmailStatus: (jobId: string) =>
+    request<{
+      jobId: string;
+      status: string;
+      statusMessage: string;
+      updatedAt: string;
+    }>(`/auth/email-status/${jobId}`),
+  sendForgotPasswordEmailCode: (payload: { studentId: string }) =>
+    request<{
+      jobId: string | null;
+      schoolEmail: string;
+      status: string;
+      statusMessage: string;
+      expiresInMinutes: number;
+    }>('/auth/forgot-password/email-code', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  verifyForgotPasswordOtp: (payload: { studentId: string; code: string }) =>
+    request<{ resetToken: string }>('/auth/forgot-password/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  confirmForgotPassword: (payload: {
+    resetToken: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) =>
+    request<{ message: string }>('/auth/forgot-password/confirm', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  sendProfileEmailCode: () =>
+    request<{
+      jobId: string | null;
+      schoolEmail: string;
+      status: string;
+      statusMessage: string;
+      expiresInMinutes: number;
+    }>('/auth/profile/email-code', {
+      method: 'POST',
+    }),
+  verifyProfileEmail: (payload: { code: string }) =>
+    request<{ message: string; user: User }>('/auth/profile/verify-email', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   register: (payload: {
     fullName: string;
     studentId: string;
@@ -234,12 +281,9 @@ export const api = {
     majorName?: string;
     phone?: string;
     hasZalo?: boolean;
-    email?: string;
     password: string;
     confirmPassword: string;
-    verificationMethod?: 'card' | 'email';
-    cardVerified?: boolean;
-    emailCode?: string;
+    emailCode: string;
   }) =>
     request<{ message: string; user: User }>('/auth/register', {
       method: 'POST',
@@ -421,16 +465,6 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ locked, reason }),
     }),
-  managerIssueStudentResetCode: (id: string) =>
-    request<{ code: string; expiresAt: string; message: string }>(
-      `/manager/students/${id}/reset-code`,
-      { method: 'POST' }
-    ),
-  managerForceResetStudentPassword: (id: string) =>
-    request<{ code: string; expiresAt: string; message: string }>(
-      `/manager/students/${id}/force-reset-password`,
-      { method: 'POST' }
-    ),
 
   adminGetOverview: (params: { range: string; from?: string; to?: string }) => {
     const qs = new URLSearchParams({ range: params.range });

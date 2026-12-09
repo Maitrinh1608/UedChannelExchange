@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Camera, Eye, EyeOff, KeyRound, Save } from 'lucide-react';
+import { Camera, Eye, EyeOff, KeyRound, Mail, Save, ShieldCheck } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { FILE_LIMITS } from '../../lib/constants';
@@ -33,6 +33,51 @@ export function ProfilePage() {
   const [savingPassword, setSavingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
+
+  // Xác nhận email trường cho tài khoản sinh viên cũ chưa xác nhận email
+  const [sendingSchoolOtp, setSendingSchoolOtp] = useState(false);
+  const [schoolOtpCode, setSchoolOtpCode] = useState('');
+  const [verifyingSchoolOtp, setVerifyingSchoolOtp] = useState(false);
+  const [schoolJobId, setSchoolJobId] = useState<string | null>(null);
+  const [schoolJobStatus, setSchoolJobStatus] = useState<string | null>(null);
+  const [schoolJobMessage, setSchoolJobMessage] = useState<string | null>(null);
+  const [schoolCooldownSec, setSchoolCooldownSec] = useState(0);
+  const [schoolVerifyError, setSchoolVerifyError] = useState<string | null>(null);
+  const [schoolVerifySuccess, setSchoolVerifySuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (schoolCooldownSec <= 0) return;
+    const t = window.setTimeout(() => setSchoolCooldownSec((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [schoolCooldownSec]);
+
+  useEffect(() => {
+    if (
+      !schoolJobId ||
+      (schoolJobStatus !== 'queued' &&
+        schoolJobStatus !== 'outbox' &&
+        schoolJobStatus !== 'processing' &&
+        schoolJobStatus !== 'retrying')
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.getEmailStatus(schoolJobId);
+        if (!cancelled) {
+          setSchoolJobStatus(res.status);
+          setSchoolJobMessage(res.statusMessage);
+        }
+      } catch {
+        // Bỏ qua lỗi poll tạm thời
+      }
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [schoolJobId, schoolJobStatus]);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -128,6 +173,49 @@ export function ProfilePage() {
     }
   }
 
+  async function handleSendSchoolEmailOtp() {
+    setSchoolVerifyError(null);
+    setSchoolVerifySuccess(null);
+    setSendingSchoolOtp(true);
+    try {
+      const res = await api.sendProfileEmailCode();
+      setSchoolJobId(res.jobId);
+      setSchoolJobStatus(res.status);
+      setSchoolJobMessage(res.statusMessage);
+      setSchoolCooldownSec(60);
+    } catch (err) {
+      setSchoolVerifyError(
+        err instanceof Error ? err.message : 'Không thể gửi mã xác nhận qua email trường.'
+      );
+    } finally {
+      setSendingSchoolOtp(false);
+    }
+  }
+
+  async function handleVerifySchoolEmail(e: React.FormEvent) {
+    e.preventDefault();
+    setSchoolVerifyError(null);
+    setSchoolVerifySuccess(null);
+    if (!/^\d{6}$/.test(schoolOtpCode.trim())) {
+      setSchoolVerifyError('Vui lòng nhập đủ mã xác nhận gồm 6 chữ số.');
+      return;
+    }
+    setVerifyingSchoolOtp(true);
+    try {
+      const res = await api.verifyProfileEmail({ code: schoolOtpCode.trim() });
+      setUser(res.user);
+      setEmail(res.user.email || '');
+      setSchoolOtpCode('');
+      setSchoolVerifySuccess(res.message);
+    } catch (err) {
+      setSchoolVerifyError(
+        err instanceof Error ? err.message : 'Xác nhận email trường thất bại.'
+      );
+    } finally {
+      setVerifyingSchoolOtp(false);
+    }
+  }
+
   if (authLoading || !user) {
     return <div className="empty-state">Đang tải hồ sơ cá nhân...</div>;
   }
@@ -144,6 +232,7 @@ export function ProfilePage() {
 
         {profileError && <div className="alert alert-error">{profileError}</div>}
         {profileSuccess && <div className="alert alert-success">{profileSuccess}</div>}
+        {schoolVerifySuccess && <div className="alert alert-success">{schoolVerifySuccess}</div>}
 
         <div className="row" style={{ marginBottom: '1rem', gap: '1rem' }}>
           <div className="avatar-preview">
@@ -163,15 +252,18 @@ export function ProfilePage() {
             <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>{user.fullName}</div>
             <div className="form-hint" style={{ marginBottom: '0.5rem' }}>
               Mã sinh viên (riêng tư): <strong>{user.studentId}</strong> • Vai trò:{' '}
-              {user.role === 'manager' ? 'Manager' : 'Sinh viên UED'}
+              {user.role === 'admin'
+                ? 'Quản trị viên (Admin)'
+                : user.role === 'manager'
+                  ? 'Manager'
+                  : 'Sinh viên UED'}
             </div>
             {user.role === 'student' && (
               <div className="row" style={{ marginBottom: '0.55rem', gap: '0.4rem' }}>
-                {user.emailVerified && (
+                {user.emailVerified ? (
                   <span className="badge badge-approved">Đã xác nhận email trường</span>
-                )}
-                {user.cardVerified && (
-                  <span className="badge badge-wanted">Đã đối chiếu thông tin thẻ</span>
+                ) : (
+                  <span className="badge badge-pending">Chưa xác nhận email trường</span>
                 )}
               </div>
             )}
@@ -221,7 +313,7 @@ export function ProfilePage() {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
             <div className="form-group">
               <label className="form-label" htmlFor="prof-class">
-                Lớp (khớp thẻ sinh viên)
+                Lớp
               </label>
               <input
                 id="prof-class"
@@ -292,6 +384,90 @@ export function ProfilePage() {
           </button>
         </form>
       </div>
+
+      {user.role === 'student' && !user.emailVerified && (
+        <div className="card">
+          <div className="row" style={{ marginBottom: '0.5rem' }}>
+            <ShieldCheck size={20} color="#123a6d" />
+            <h2 style={{ margin: 0, fontSize: '1.1rem', color: '#123a6d' }}>
+              Xác nhận email trường UED
+            </h2>
+          </div>
+          <p className="page-sub" style={{ marginBottom: '0.75rem' }}>
+            Xác nhận hộp thư trường <strong>{user.studentId}@ued.udn.vn</strong> để có thể tự khôi
+            phục mật khẩu qua email khi cần.
+          </p>
+
+          {schoolVerifyError && <div className="alert alert-error">{schoolVerifyError}</div>}
+
+          <div className="form-group">
+            <label className="form-label" htmlFor="prof-school-email">
+              Email trường tự động (chỉ đọc)
+            </label>
+            <input
+              id="prof-school-email"
+              type="text"
+              className="input"
+              value={`${user.studentId}@ued.udn.vn`}
+              readOnly
+              disabled
+            />
+          </div>
+
+          <div className="row" style={{ gap: '0.5rem', marginBottom: '0.75rem', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              disabled={sendingSchoolOtp || schoolCooldownSec > 0 || verifyingSchoolOtp}
+              onClick={handleSendSchoolEmailOtp}
+            >
+              <Mail size={15} />{' '}
+              {sendingSchoolOtp
+                ? 'Đang gửi yêu cầu...'
+                : schoolCooldownSec > 0
+                  ? `Gửi lại mã (${schoolCooldownSec}s)`
+                  : 'Gửi mã xác nhận'}
+            </button>
+            <span className="form-hint">Hiệu lực 10 phút • Tối đa 3 lượt/giờ</span>
+          </div>
+
+          {schoolJobMessage && (
+            <div
+              className={`alert ${
+                schoolJobStatus === 'failed'
+                  ? 'alert-error'
+                  : schoolJobStatus === 'accepted'
+                    ? 'alert-success'
+                    : 'alert-info'
+              }`}
+            >
+              <strong>Trạng thái gửi email:</strong> {schoolJobMessage}
+            </div>
+          )}
+
+          <form onSubmit={handleVerifySchoolEmail}>
+            <div className="form-group">
+              <label className="form-label" htmlFor="prof-school-otp">
+                Mã xác nhận 6 chữ số từ hộp thư trường *
+              </label>
+              <input
+                id="prof-school-otp"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                className="input"
+                placeholder="Nhập đủ 6 chữ số (giữ số 0 đầu)"
+                value={schoolOtpCode}
+                onChange={(e) => setSchoolOtpCode(e.target.value)}
+                disabled={verifyingSchoolOtp}
+              />
+            </div>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={verifyingSchoolOtp}>
+              {verifyingSchoolOtp ? 'Đang xác nhận...' : 'Xác nhận email trường'}
+            </button>
+          </form>
+        </div>
+      )}
 
       <div className="card">
         <div className="row" style={{ marginBottom: '0.5rem' }}>
