@@ -1,7 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { PublicLayout } from './layout/PublicLayout';
-import { AuthModal } from './components/AuthModal';
+import { AuthModal } from './components/auth/AuthModal';
 import { HomePage } from './pages/public/HomePage';
 import { ListingDetailPage } from './pages/public/ListingDetailPage';
 import { PostListingPage } from './pages/student/PostListingPage';

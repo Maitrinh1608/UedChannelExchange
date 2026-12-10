@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowDown, Flag, MoreVertical, Package, Send } from 'lucide-react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { api, type ChatMessage, type ConversationSummary } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
-import { formatDateTime, formatVnd } from '../../lib/format';
 import { ReportModal } from '../../components/ReportModal';
 import { StudentRoleNotice } from '../../components/StudentRoleGuard';
+import { ConversationList } from './chat/ConversationList';
+import { ChatThread, type ActiveConversationDetail } from './chat/ChatThread';
 
 const PAGE_LIMIT = 25;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -41,15 +41,7 @@ export function MessagesPage() {
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [loadingList, setLoadingList] = useState(true);
-  const [activeConv, setActiveConv] = useState<{
-    id: string;
-    listingId: string;
-    listingTitle: string;
-    listingType: 'sell' | 'giveaway' | 'wanted';
-    listingPrice: number | null;
-    listingPickupArea: string;
-    counterpartName: string;
-  } | null>(null);
+  const [activeConv, setActiveConv] = useState<ActiveConversationDetail | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -62,14 +54,12 @@ export function MessagesPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
-  const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const [isNarrowMobile, setIsNarrowMobile] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 819px)').matches : false
   );
   const [mobileViewport, setMobileViewport] = useState<{ height: number; offsetTop: number } | null>(null);
 
   const messagesElRef = useRef<HTMLDivElement>(null);
-  const threadMenuRef = useRef<HTMLDivElement>(null);
   const activeConvIdRef = useRef<string | undefined>(conversationId);
   const loadingOlderRef = useRef(false);
   const hasMoreRef = useRef(false);
@@ -177,7 +167,7 @@ export function MessagesPage() {
         // Bỏ qua lỗi poll tạm thời
       }
     },
-    [refreshUnreadMessages]
+    [loadConversations, refreshUnreadMessages]
   );
 
   const loadOlderMessages = useCallback(async (id: string) => {
@@ -239,7 +229,7 @@ export function MessagesPage() {
       setHasMoreHistory(false);
       setNextCursor(null);
       setHasNewBelow(false);
-      return;
+      return undefined;
     }
 
     void loadInitialMessages(conversationId);
@@ -252,27 +242,8 @@ export function MessagesPage() {
   }, [user, conversationId, loadInitialMessages, pollNewMessages]);
 
   useEffect(() => {
-    setThreadMenuOpen(false);
     isUserNearBottomRef.current = true;
   }, [conversationId]);
-
-  useEffect(() => {
-    if (!threadMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (threadMenuRef.current && !threadMenuRef.current.contains(e.target as Node)) {
-        setThreadMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setThreadMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [threadMenuOpen]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -429,270 +400,29 @@ export function MessagesPage() {
       </div>
 
       <div className={`chat-layout${conversationId ? ' has-active-conv' : ''}`}>
-        <div className="card chat-sidebar-card">
-          <h2 style={{ margin: '0 0 0.65rem', fontSize: '1rem', color: '#123a6d' }}>
-            Hội thoại ({conversations.length})
-          </h2>
-          {conversations.length === 0 ? (
-            <div className="form-hint">
-              Chưa có cuộc trò chuyện nào. Bạn có thể bấm "Nhắn tin" trên bất kỳ bài đăng công khai
-              nào.
-            </div>
-          ) : (
-            <div className="chat-list-scroll">
-              {conversations.map((conv) => {
-                const isActive = conv.id === conversationId;
-                const isUnread = conv.hasUnread && !isActive;
-                return (
-                  <Link
-                    key={conv.id}
-                    to={`/messages/${conv.id}`}
-                    className={`chat-list-item${isActive ? ' active' : ''}${isUnread ? ' unread' : ''}`}
-                  >
-                    <div className="row-between" style={{ gap: '0.5rem', alignItems: 'center' }}>
-                      <div
-                        style={{
-                          fontWeight: isUnread ? 800 : 700,
-                          fontSize: '0.94rem',
-                          color: isUnread ? '#123a6d' : 'inherit',
-                        }}
-                      >
-                        {conv.counterpartName}
-                      </div>
-                      {isUnread && (
-                        <span
-                          className="chat-unread-badge"
-                          aria-label={`${conv.unreadCount} tin chưa đọc`}
-                        >
-                          {conv.unreadCount > 99 ? '99+' : conv.unreadCount}
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: '0.84rem', color: '#1b4f91', fontWeight: 600 }}>
-                      {conv.listingTitle}
-                    </div>
-                    <div
-                      className="form-hint"
-                      style={{
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        marginTop: 3,
-                        fontWeight: isUnread ? 600 : 400,
-                        color: isUnread ? '#182433' : undefined,
-                      }}
-                    >
-                      {conv.lastMessage || 'Bắt đầu cuộc trò chuyện...'}
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <ConversationList conversations={conversations} activeConversationId={conversationId} />
 
-        <div className="card chat-thread-card" style={activeMobileStyle}>
-          {!conversationId ? (
-            <div className="empty-state" style={{ border: 'none', margin: 'auto' }}>
-              Chọn một cuộc trò chuyện ở danh sách bên cạnh để xem và gửi tin nhắn.
-            </div>
-          ) : loadingMessages ? (
-            <>
-              <div className="chat-thread-header">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm chat-back-btn"
-                  onClick={() => navigate('/messages')}
-                >
-                  <span aria-hidden="true">←</span>
-                  <span>Hội thoại</span>
-                </button>
-                <div className="chat-thread-title-group">
-                  <div className="chat-thread-counterpart">Đang tải cuộc trò chuyện...</div>
-                </div>
-              </div>
-              <div className="empty-state" style={{ border: 'none', margin: 'auto' }}>
-                Đang tải tin nhắn...
-              </div>
-            </>
-          ) : !activeConv ? (
-            <>
-              <div className="chat-thread-header">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm chat-back-btn"
-                  onClick={() => navigate('/messages')}
-                >
-                  <span aria-hidden="true">←</span>
-                  <span>Hội thoại</span>
-                </button>
-                <div className="chat-thread-title-group">
-                  <div className="chat-thread-counterpart">Không khả dụng</div>
-                </div>
-              </div>
-              {error && <div className="alert alert-error chat-thread-alert">{error}</div>}
-              <div className="empty-state" style={{ border: 'none', margin: 'auto' }}>
-                Không tìm thấy cuộc trò chuyện hoặc bạn không có quyền truy cập.
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="chat-thread-header">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm chat-back-btn"
-                  onClick={() => navigate('/messages')}
-                >
-                  <span aria-hidden="true">←</span>
-                  <span>Hội thoại</span>
-                </button>
-
-                <div className="chat-thread-title-group">
-                  <div className="chat-thread-counterpart">{activeConv.counterpartName}</div>
-                  <div className="form-hint chat-thread-meta-desktop">
-                    Bài đăng:{' '}
-                    <Link to={`/listings/${activeConv.listingId}`}>{activeConv.listingTitle}</Link>
-                    {activeConv.listingType === 'sell'
-                      ? ` (${formatVnd(activeConv.listingPrice)})`
-                      : activeConv.listingType === 'giveaway'
-                        ? ' (0đ)'
-                        : ''}
-                    {' • '}
-                    {activeConv.listingPickupArea}
-                  </div>
-                  <div className="chat-thread-meta-mobile">
-                    <Link to={`/listings/${activeConv.listingId}`}>
-                      {activeConv.listingTitle}
-                      {activeConv.listingType === 'sell'
-                        ? ` · ${formatVnd(activeConv.listingPrice)}`
-                        : activeConv.listingType === 'giveaway'
-                          ? ' · 0đ'
-                          : ''}
-                    </Link>
-                  </div>
-                </div>
-
-                <div className="chat-thread-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm chat-report-desktop-btn"
-                    onClick={() => setShowReportModal(true)}
-                  >
-                    <Flag size={14} />
-                    <span>Báo vấn đề</span>
-                  </button>
-
-                  <div className="chat-menu-wrap" ref={threadMenuRef}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm chat-menu-trigger"
-                      aria-label="Tùy chọn hội thoại"
-                      aria-haspopup="menu"
-                      aria-expanded={threadMenuOpen}
-                      onClick={() => setThreadMenuOpen((prev) => !prev)}
-                    >
-                      <MoreVertical size={18} />
-                    </button>
-                    {threadMenuOpen && (
-                      <div className="chat-menu-dropdown" role="menu" aria-label="Tùy chọn hội thoại">
-                        <Link
-                          to={`/listings/${activeConv.listingId}`}
-                          className="chat-menu-item"
-                          role="menuitem"
-                          onClick={() => setThreadMenuOpen(false)}
-                        >
-                          <Package size={15} />
-                          <span>Xem bài đăng</span>
-                        </Link>
-                        <button
-                          type="button"
-                          className="chat-menu-item danger"
-                          role="menuitem"
-                          onClick={() => {
-                            setThreadMenuOpen(false);
-                            setShowReportModal(true);
-                          }}
-                        >
-                          <Flag size={15} />
-                          <span>Báo vấn đề</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {error && <div className="alert alert-error chat-thread-alert">{error}</div>}
-              {notice && <div className="alert alert-success chat-thread-alert">{notice}</div>}
-
-              <div className="chat-messages-wrap">
-                <div
-                  ref={messagesElRef}
-                  className="chat-messages"
-                  onScroll={handleMessagesScroll}
-                  role="log"
-                  aria-label="Nội dung tin nhắn"
-                >
-                  {loadingOlder && (
-                    <div className="form-hint" style={{ textAlign: 'center', margin: '0.25rem 0' }}>
-                      Đang tải tin nhắn cũ...
-                    </div>
-                  )}
-                  {!loadingOlder && !hasMoreHistory && messages.length > 0 && (
-                    <div className="form-hint" style={{ textAlign: 'center', fontSize: '0.76rem' }}>
-                      Đã hiển thị toàn bộ lịch sử trò chuyện
-                    </div>
-                  )}
-
-                  {messages.length === 0 ? (
-                    <div className="form-hint" style={{ textAlign: 'center', margin: '1rem 0' }}>
-                      Chưa có tin nhắn. Hãy gửi lời chào hoặc hỏi thêm thông tin về món đồ nhé!
-                    </div>
-                  ) : (
-                    messages.map((m) => (
-                      <div key={m.id} className={`msg-bubble ${m.isMine ? 'mine' : 'theirs'}`}>
-                        <div style={{ whiteSpace: 'pre-wrap' }}>{m.body}</div>
-                        <div className="msg-time">
-                          {m.senderName} • {formatDateTime(m.createdAt)}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                {hasNewBelow && (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm chat-new-msg-btn"
-                    onClick={handleJumpToLatest}
-                  >
-                    <ArrowDown size={14} />
-                    <span>Có tin nhắn mới</span>
-                  </button>
-                )}
-              </div>
-
-              <form onSubmit={handleSend} className="chat-composer">
-                <input
-                  type="text"
-                  className="input chat-composer-input"
-                  placeholder="Nhập tin nhắn..."
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  disabled={sending}
-                />
-                <button
-                  type="submit"
-                  className="btn btn-primary chat-send-btn"
-                  disabled={sending || !draft.trim()}
-                >
-                  <Send size={16} />
-                  <span>Gửi</span>
-                </button>
-              </form>
-            </>
-          )}
-        </div>
+        <ChatThread
+          conversationId={conversationId}
+          activeConv={activeConv}
+          loadingMessages={loadingMessages}
+          loadingOlder={loadingOlder}
+          hasMoreHistory={hasMoreHistory}
+          hasNewBelow={hasNewBelow}
+          messages={messages}
+          draft={draft}
+          sending={sending}
+          error={error}
+          notice={notice}
+          activeMobileStyle={activeMobileStyle}
+          messagesElRef={messagesElRef}
+          onBackToList={() => navigate('/messages')}
+          onScroll={handleMessagesScroll}
+          onJumpToLatest={handleJumpToLatest}
+          onDraftChange={setDraft}
+          onSend={handleSend}
+          onOpenReportModal={() => setShowReportModal(true)}
+        />
       </div>
 
       {showReportModal && activeConv && (

@@ -1,11 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Trash2, Upload } from 'lucide-react';
-import { api, type AttachmentItem, type Category, type ItemConditionConfig, type ListingTypeConfig, type PickupAreaConfig } from '../../lib/api';
-import { FILE_LIMITS } from '../../lib/constants';
+import {
+  api,
+  type AttachmentItem,
+  type Category,
+  type ItemConditionConfig,
+  type ListingTypeConfig,
+  type PickupAreaConfig,
+} from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { StudentRoleNotice } from '../../components/StudentRoleGuard';
 import { inferPricingRule } from '../../lib/format';
+import { ListingPricingFields } from './listing/ListingPricingFields';
+import { ListingImageUploader } from './listing/ListingImageUploader';
 
 export function PostListingPage() {
   const { id: editId } = useParams<{ id: string }>();
@@ -88,38 +95,6 @@ export function PostListingPage() {
       })
       .finally(() => setLoadingInit(false));
   }, [isEdit, editId, user]);
-
-  async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    setError(null);
-    const selected = Array.from(e.target.files || []);
-    e.target.value = '';
-    if (selected.length === 0) return;
-
-    if (images.length + selected.length > FILE_LIMITS.LISTING_MAX_COUNT) {
-      setError(`Mỗi bài đăng chỉ được tải tối đa ${FILE_LIMITS.LISTING_MAX_COUNT} ảnh.`);
-      return;
-    }
-
-    setUploading(true);
-    try {
-      const uploaded: AttachmentItem[] = [];
-      for (const file of selected) {
-        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-          throw new Error(`Ảnh "${file.name}" không đúng định dạng (chỉ hỗ trợ JPG, PNG, WebP).`);
-        }
-        if (file.size > FILE_LIMITS.LISTING_MAX_BYTES) {
-          throw new Error(`Ảnh "${file.name}" vượt quá giới hạn 2 MB.`);
-        }
-        const res = await api.uploadFile('listing', file);
-        uploaded.push(res.file);
-      }
-      setImages((prev) => [...prev, ...uploaded]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Tải ảnh thất bại.');
-    } finally {
-      setUploading(false);
-    }
-  }
 
   const selectedTypeObj = listingTypes.find((lt) => lt.code === type);
   const activeRule = inferPricingRule(type, selectedTypeObj?.pricingRule);
@@ -248,72 +223,17 @@ export function PostListingPage() {
             </select>
           </div>
 
-          {activeRule !== 'wanted_budget' && (
-            <div className="form-group">
-              <label className="form-label" htmlFor="post-condition">
-                Tình trạng món đồ
-              </label>
-              <select
-                id="post-condition"
-                className="select"
-                value={itemCondition}
-                onChange={(e) => setItemCondition(e.target.value)}
-                required
-              >
-                {itemConditions
-                  .filter((c) => c.isActive || (isEdit && c.name === itemCondition))
-                  .map((c) => (
-                    <option key={c.id} value={c.name}>
-                      {c.name}
-                      {!c.isActive ? ' (đã tắt)' : ''}
-                    </option>
-                  ))}
-              </select>
-            </div>
-          )}
-
-          {activeRule === 'sell_price' && (
-            <div className="form-group">
-              <label className="form-label" htmlFor="post-price">
-                Giá thanh lý (VNĐ)
-              </label>
-              <input
-                id="post-price"
-                type="number"
-                min={1000}
-                step={1000}
-                className="input"
-                placeholder="Ví dụ: 150000"
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                required
-              />
-            </div>
-          )}
-
-          {activeRule === 'free_zero' && (
-            <div className="alert alert-info">
-              Loại bài này sẽ tự động hiển thị mức giá <strong>0đ</strong>.
-            </div>
-          )}
-
-          {activeRule === 'wanted_budget' && (
-            <div className="form-group">
-              <label className="form-label" htmlFor="post-budget">
-                Ngân sách dự kiến (VNĐ – không bắt buộc)
-              </label>
-              <input
-                id="post-budget"
-                type="number"
-                min={0}
-                step={10000}
-                className="input"
-                placeholder="Để trống nếu linh hoạt"
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-              />
-            </div>
-          )}
+          <ListingPricingFields
+            activeRule={activeRule}
+            isEdit={isEdit}
+            itemConditions={itemConditions}
+            itemCondition={itemCondition}
+            price={price}
+            budget={budget}
+            onConditionChange={setItemCondition}
+            onPriceChange={setPrice}
+            onBudgetChange={setBudget}
+          />
 
           <div className="form-group">
             <label className="form-label" htmlFor="post-area">
@@ -354,63 +274,15 @@ export function PostListingPage() {
             />
           </div>
 
-          <div className="form-group">
-            <label className="form-label">
-              Ảnh món đồ {activeRule === 'wanted_budget' ? '(tùy chọn)' : '(bắt buộc ít nhất 1 ảnh)'} – tối đa{' '}
-              {FILE_LIMITS.LISTING_MAX_COUNT} ảnh, mỗi ảnh ≤ 2 MB
-            </label>
-
-            <label className="btn btn-outline btn-sm" style={{ width: 'fit-content' }}>
-              <Upload size={15} />
-              <span>{uploading ? 'Đang tải ảnh...' : 'Chọn ảnh tải lên'}</span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                multiple
-                onChange={handleImageUpload}
-                disabled={uploading || images.length >= FILE_LIMITS.LISTING_MAX_COUNT}
-                style={{ display: 'none' }}
-              />
-            </label>
-
-            {images.length > 0 && (
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))',
-                  gap: '0.6rem',
-                  marginTop: '0.7rem',
-                }}
-              >
-                {images.map((img) => (
-                  <div
-                    key={img.id}
-                    style={{
-                      position: 'relative',
-                      border: '1px solid #ede5d4',
-                      borderRadius: 8,
-                      overflow: 'hidden',
-                    }}
-                  >
-                    <img
-                      src={img.url}
-                      alt={img.fileName}
-                      style={{ width: '100%', height: 90, objectFit: 'cover' }}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm"
-                      onClick={() => setImages((prev) => prev.filter((item) => item.id !== img.id))}
-                      style={{ position: 'absolute', top: 4, right: 4, padding: '0.25rem' }}
-                      aria-label="Xóa ảnh"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <ListingImageUploader
+            activeRule={activeRule}
+            images={images}
+            uploading={uploading}
+            onUploadingChange={setUploading}
+            onAddImages={(uploaded) => setImages((prev) => [...prev, ...uploaded])}
+            onRemoveImage={(id) => setImages((prev) => prev.filter((item) => item.id !== id))}
+            onError={setError}
+          />
 
           <button
             type="submit"
@@ -418,7 +290,11 @@ export function PostListingPage() {
             disabled={submitting || uploading}
             style={{ width: '100%' }}
           >
-            {submitting ? 'Đang gửi bài...' : isEdit ? 'Lưu thay đổi & Gửi duyệt lại' : 'Gửi bài để duyệt'}
+            {submitting
+              ? 'Đang gửi bài...'
+              : isEdit
+                ? 'Lưu thay đổi & Gửi duyệt lại'
+                : 'Gửi bài để duyệt'}
           </button>
         </form>
       </div>

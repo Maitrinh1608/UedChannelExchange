@@ -88,11 +88,8 @@ export function HomePage({ initialAuthTab }: { initialAuthTab?: AuthModalTab }) 
         <div className="row-between" style={{ marginBottom: '0.6rem' }}>
           <div>
             <h1 className="page-heading" style={{ fontSize: '1.22rem', marginBottom: 2 }}>
-              Trạm trao đổi UED – Đồ dùng sinh viên UED
+              Trạm trao đổi UED
             </h1>
-            <p className="page-sub" style={{ marginBottom: 0, fontSize: '0.86rem' }}>
-              Kênh thanh lý, tặng 0đ và tìm đồ dùng sinh hoạt quanh khu vực Trường ĐH Sư phạm – ĐH Đà Nẵng.
-            </p>
           </div>
           {(q || type || categoryId || area || minPrice || maxPrice) && (
             <button type="button" className="btn btn-secondary btn-sm" onClick={handleResetFilters}>
