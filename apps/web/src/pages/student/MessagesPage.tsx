@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowDown, Flag, Send } from 'lucide-react';
+import { ArrowDown, Flag, MoreVertical, Package, Send } from 'lucide-react';
 import { api, type ChatMessage, type ConversationSummary } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTime, formatVnd } from '../../lib/format';
@@ -62,14 +62,22 @@ export function MessagesPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
+  const [threadMenuOpen, setThreadMenuOpen] = useState(false);
+  const [isNarrowMobile, setIsNarrowMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 819px)').matches : false
+  );
+  const [mobileViewport, setMobileViewport] = useState<{ height: number; offsetTop: number } | null>(null);
 
   const messagesElRef = useRef<HTMLDivElement>(null);
+  const threadMenuRef = useRef<HTMLDivElement>(null);
   const activeConvIdRef = useRef<string | undefined>(conversationId);
   const loadingOlderRef = useRef(false);
   const hasMoreRef = useRef(false);
   const nextCursorRef = useRef<string | null>(null);
   const latestSeqRef = useRef<number>(0);
   const scrollActionRef = useRef<PendingScrollAction>(null);
+  const isUserNearBottomRef = useRef(true);
+  const prevMobileHeightRef = useRef<number | null>(null);
 
   activeConvIdRef.current = conversationId;
   hasMoreRef.current = hasMoreHistory;
@@ -110,6 +118,7 @@ export function MessagesPage() {
         setHasMoreHistory(Boolean(res.hasMore));
         setNextCursor(res.nextCursor);
         scrollActionRef.current = { type: 'snap-bottom' };
+        isUserNearBottomRef.current = true;
         setError(null);
         void loadConversations();
         void refreshUnreadMessages();
@@ -242,6 +251,81 @@ export function MessagesPage() {
     return () => window.clearInterval(msgTimer);
   }, [user, conversationId, loadInitialMessages, pollNewMessages]);
 
+  useEffect(() => {
+    setThreadMenuOpen(false);
+    isUserNearBottomRef.current = true;
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (!threadMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (threadMenuRef.current && !threadMenuRef.current.contains(e.target as Node)) {
+        setThreadMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setThreadMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [threadMenuOpen]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const mql = window.matchMedia('(max-width: 819px)');
+    const syncBreakpoint = () => setIsNarrowMobile(mql.matches);
+    syncBreakpoint();
+    mql.addEventListener('change', syncBreakpoint);
+    return () => mql.removeEventListener('change', syncBreakpoint);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isNarrowMobile || !conversationId) {
+      setMobileViewport(null);
+      prevMobileHeightRef.current = null;
+      return undefined;
+    }
+
+    const prevBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const syncViewport = () => {
+      const vv = window.visualViewport;
+      const nextHeight = Math.round(vv ? vv.height : window.innerHeight);
+      const nextOffsetTop = Math.round(vv ? vv.offsetTop : 0);
+      const prevHeight = prevMobileHeightRef.current;
+      prevMobileHeightRef.current = nextHeight;
+
+      setMobileViewport({ height: nextHeight, offsetTop: nextOffsetTop });
+
+      if (prevHeight !== null && nextHeight < prevHeight && isUserNearBottomRef.current) {
+        window.requestAnimationFrame(() => {
+          const el = messagesElRef.current;
+          if (el) {
+            el.scrollTop = el.scrollHeight;
+          }
+        });
+      }
+    };
+
+    syncViewport();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
+  }, [isNarrowMobile, conversationId]);
+
   useLayoutEffect(() => {
     const action = scrollActionRef.current;
     const el = messagesElRef.current;
@@ -262,11 +346,14 @@ export function MessagesPage() {
     const el = messagesElRef.current;
     if (!el || !conversationId) return;
 
+    const nearBottomNow = isNearBottom(el);
+    isUserNearBottomRef.current = nearBottomNow;
+
     if (el.scrollTop <= 36 && hasMoreRef.current && !loadingOlderRef.current && nextCursorRef.current) {
       void loadOlderMessages(conversationId);
     }
 
-    if (isNearBottom(el) && hasNewBelow) {
+    if (nearBottomNow && hasNewBelow) {
       setHasNewBelow(false);
       void api
         .markConversationRead(conversationId)
@@ -281,6 +368,7 @@ export function MessagesPage() {
   function handleJumpToLatest() {
     const el = messagesElRef.current;
     setHasNewBelow(false);
+    isUserNearBottomRef.current = true;
     if (el) {
       el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     }
@@ -303,6 +391,7 @@ export function MessagesPage() {
     try {
       const res = await api.sendMessage(conversationId, draft.trim());
       scrollActionRef.current = { type: 'snap-bottom' };
+      isUserNearBottomRef.current = true;
       setHasNewBelow(false);
       setMessages((prev) => mergeMessages(prev, [res.message]));
       setDraft('');
@@ -322,17 +411,24 @@ export function MessagesPage() {
     return <StudentRoleNotice user={user} />;
   }
 
+  const activeMobileStyle =
+    isNarrowMobile && conversationId && mobileViewport
+      ? { top: `${mobileViewport.offsetTop}px`, height: `${mobileViewport.height}px` }
+      : undefined;
+
   return (
-    <div>
-      <h1 className="page-heading">Tin nhắn</h1>
-      <p className="page-sub">
-        Trao đổi trực tiếp tình trạng đồ và hẹn điểm giao nhận quanh khu vực trường/KTX.
-      </p>
+    <div className={`chat-page${conversationId ? ' has-active-conv' : ''}`}>
+      <div className="chat-page-heading">
+        <h1 className="page-heading">Tin nhắn</h1>
+        <p className="page-sub">
+          Trao đổi trực tiếp tình trạng đồ và hẹn điểm giao nhận quanh khu vực trường/KTX.
+        </p>
 
-      {error && <div className="alert alert-error">{error}</div>}
-      {notice && <div className="alert alert-success">{notice}</div>}
+        {!conversationId && error && <div className="alert alert-error">{error}</div>}
+        {!conversationId && notice && <div className="alert alert-success">{notice}</div>}
+      </div>
 
-      <div className="chat-layout">
+      <div className={`chat-layout${conversationId ? ' has-active-conv' : ''}`}>
         <div className="card chat-sidebar-card">
           <h2 style={{ margin: '0 0 0.65rem', fontSize: '1rem', color: '#123a6d' }}>
             Hội thoại ({conversations.length})
@@ -395,35 +491,65 @@ export function MessagesPage() {
           )}
         </div>
 
-        <div className="card chat-thread-card">
+        <div className="card chat-thread-card" style={activeMobileStyle}>
           {!conversationId ? (
             <div className="empty-state" style={{ border: 'none', margin: 'auto' }}>
               Chọn một cuộc trò chuyện ở danh sách bên cạnh để xem và gửi tin nhắn.
             </div>
           ) : loadingMessages ? (
-            <div className="empty-state" style={{ border: 'none', margin: 'auto' }}>
-              Đang tải tin nhắn...
-            </div>
+            <>
+              <div className="chat-thread-header">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm chat-back-btn"
+                  onClick={() => navigate('/messages')}
+                >
+                  <span aria-hidden="true">←</span>
+                  <span>Hội thoại</span>
+                </button>
+                <div className="chat-thread-title-group">
+                  <div className="chat-thread-counterpart">Đang tải cuộc trò chuyện...</div>
+                </div>
+              </div>
+              <div className="empty-state" style={{ border: 'none', margin: 'auto' }}>
+                Đang tải tin nhắn...
+              </div>
+            </>
           ) : !activeConv ? (
-            <div className="empty-state" style={{ border: 'none', margin: 'auto' }}>
-              Không tìm thấy cuộc trò chuyện hoặc bạn không có quyền truy cập.
-            </div>
+            <>
+              <div className="chat-thread-header">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm chat-back-btn"
+                  onClick={() => navigate('/messages')}
+                >
+                  <span aria-hidden="true">←</span>
+                  <span>Hội thoại</span>
+                </button>
+                <div className="chat-thread-title-group">
+                  <div className="chat-thread-counterpart">Không khả dụng</div>
+                </div>
+              </div>
+              {error && <div className="alert alert-error chat-thread-alert">{error}</div>}
+              <div className="empty-state" style={{ border: 'none', margin: 'auto' }}>
+                Không tìm thấy cuộc trò chuyện hoặc bạn không có quyền truy cập.
+              </div>
+            </>
           ) : (
             <>
-              <div
-                className="row-between"
-                style={{
-                  flexShrink: 0,
-                  paddingBottom: '0.7rem',
-                  marginBottom: '0.7rem',
-                  borderBottom: '1px solid #ede5d4',
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: '1.02rem' }}>
-                    {activeConv.counterpartName}
-                  </div>
-                  <div className="form-hint">
+              <div className="chat-thread-header">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm chat-back-btn"
+                  onClick={() => navigate('/messages')}
+                >
+                  <span aria-hidden="true">←</span>
+                  <span>Hội thoại</span>
+                </button>
+
+                <div className="chat-thread-title-group">
+                  <div className="chat-thread-counterpart">{activeConv.counterpartName}</div>
+                  <div className="form-hint chat-thread-meta-desktop">
                     Bài đăng:{' '}
                     <Link to={`/listings/${activeConv.listingId}`}>{activeConv.listingTitle}</Link>
                     {activeConv.listingType === 'sell'
@@ -434,16 +560,70 @@ export function MessagesPage() {
                     {' • '}
                     {activeConv.listingPickupArea}
                   </div>
+                  <div className="chat-thread-meta-mobile">
+                    <Link to={`/listings/${activeConv.listingId}`}>
+                      {activeConv.listingTitle}
+                      {activeConv.listingType === 'sell'
+                        ? ` · ${formatVnd(activeConv.listingPrice)}`
+                        : activeConv.listingType === 'giveaway'
+                          ? ' · 0đ'
+                          : ''}
+                    </Link>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setShowReportModal(true)}
-                >
-                  <Flag size={14} />
-                  Báo vấn đề
-                </button>
+
+                <div className="chat-thread-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm chat-report-desktop-btn"
+                    onClick={() => setShowReportModal(true)}
+                  >
+                    <Flag size={14} />
+                    <span>Báo vấn đề</span>
+                  </button>
+
+                  <div className="chat-menu-wrap" ref={threadMenuRef}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm chat-menu-trigger"
+                      aria-label="Tùy chọn hội thoại"
+                      aria-haspopup="menu"
+                      aria-expanded={threadMenuOpen}
+                      onClick={() => setThreadMenuOpen((prev) => !prev)}
+                    >
+                      <MoreVertical size={18} />
+                    </button>
+                    {threadMenuOpen && (
+                      <div className="chat-menu-dropdown" role="menu" aria-label="Tùy chọn hội thoại">
+                        <Link
+                          to={`/listings/${activeConv.listingId}`}
+                          className="chat-menu-item"
+                          role="menuitem"
+                          onClick={() => setThreadMenuOpen(false)}
+                        >
+                          <Package size={15} />
+                          <span>Xem bài đăng</span>
+                        </Link>
+                        <button
+                          type="button"
+                          className="chat-menu-item danger"
+                          role="menuitem"
+                          onClick={() => {
+                            setThreadMenuOpen(false);
+                            setShowReportModal(true);
+                          }}
+                        >
+                          <Flag size={15} />
+                          <span>Báo vấn đề</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
+
+              {error && <div className="alert alert-error chat-thread-alert">{error}</div>}
+              {notice && <div className="alert alert-success chat-thread-alert">{notice}</div>}
 
               <div className="chat-messages-wrap">
                 <div
@@ -492,17 +672,20 @@ export function MessagesPage() {
                 )}
               </div>
 
-              <form onSubmit={handleSend} className="row" style={{ flexShrink: 0 }}>
+              <form onSubmit={handleSend} className="chat-composer">
                 <input
                   type="text"
-                  className="input"
+                  className="input chat-composer-input"
                   placeholder="Nhập tin nhắn..."
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   disabled={sending}
-                  style={{ flex: 1 }}
                 />
-                <button type="submit" className="btn btn-primary" disabled={sending || !draft.trim()}>
+                <button
+                  type="submit"
+                  className="btn btn-primary chat-send-btn"
+                  disabled={sending || !draft.trim()}
+                >
                   <Send size={16} />
                   <span>Gửi</span>
                 </button>
