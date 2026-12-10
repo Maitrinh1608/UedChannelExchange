@@ -144,6 +144,7 @@ listingRoutes.get('/config', async (c) => {
   }
 
   return c.json({
+    appName: c.env.APP_NAME?.trim() || 'Trạm trao đổi UED',
     listingTypes: (typesRes.results || []).map((t) => ({
       code: t.code,
       displayName: t.display_name,

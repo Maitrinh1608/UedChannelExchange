@@ -1,8 +1,10 @@
+import { APP_DISPLAY_NAME } from '../../lib/constants';
+
 export function AdminFooter() {
   return (
     <footer className="mt-auto border-t border-[#e7dbc9] bg-[#fdfaf5] px-4 py-3 text-xs text-[#5c6b7d]">
       <div className="mx-auto flex max-w-[1040px] flex-wrap items-center justify-between gap-2">
-        <span>UedChannelExchange • Khu vực Quản trị hệ thống (Admin)</span>
+        <span>{APP_DISPLAY_NAME} • Khu vực Quản trị hệ thống (Admin)</span>
         <span>
           Phát triển bởi{' '}
           <a

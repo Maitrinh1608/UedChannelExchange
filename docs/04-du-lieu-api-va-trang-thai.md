@@ -1,18 +1,18 @@
 # 4. Mô hình Dữ liệu, API và Sơ đồ Trạng thái / Tuần tự
 
-**Căn cứ đối chiếu**: Mã nguồn workspace (`apps/api/migrations/0001`–`0012`, `apps/api/src/`).
+**Căn cứ đối chiếu**: Mã nguồn workspace (`apps/api/migrations/0001`–`0013`, `apps/api/src/`).
 
 ## 4.1. Phân bổ Dữ liệu Giữa D1, Supabase Storage và Upstash Redis
 
 | Nơi lưu trữ | Dữ liệu lưu / xử lý | Đặc điểm & Thời hạn |
 | --- | --- | --- |
-| **Cloudflare D1 Free** (`ued-channel-exchange-db`) | 22 bảng gồm bảng nghiệp vụ (`users`, `sessions`, `listing_types`, `categories`, `item_conditions`, `pickup_areas`, `listings`, `moderation_logs`, `conversations`, `messages`, `reports`, `attachments`, `system_settings`), bảng đặt lại mật khẩu nhân sự/cũ (`password_reset_codes`, `password_reset_tokens`, `password_reset_audit_logs`), bảng OTP email (`registration_email_codes`, `email_otp_codes`, `email_otp_reset_tokens`), outbox `background_jobs` (payload AES-GCM), `rate_limits` và `login_attempts` (legacy). | Lưu bền vững dữ liệu chính, hàng chờ outbox và fallback rate limit nguyên tử. |
+| **Cloudflare D1 Free** (`ued-channel-exchange-db`) | 23 bảng gồm bảng nghiệp vụ (`users`, `sessions`, `listing_types`, `categories`, `item_conditions`, `pickup_areas`, `listings`, `moderation_logs`, `conversations`, `messages`, `conversation_reads`, `reports`, `attachments`, `system_settings`), bảng đặt lại mật khẩu nhân sự/cũ (`password_reset_codes`, `password_reset_tokens`, `password_reset_audit_logs`), bảng OTP email (`registration_email_codes`, `email_otp_codes`, `email_otp_reset_tokens`), outbox `background_jobs` (payload AES-GCM), `rate_limits` và `login_attempts` (legacy). | Lưu bền vững dữ liệu chính, tiến độ đọc hội thoại, hàng chờ outbox và fallback rate limit nguyên tử. |
 | **Supabase Storage Free** (2 Private Buckets) | - `ued-listing-images`: ảnh món đồ (`listing`) và ảnh đại diện (`avatar`).<br/>- `ued-report-evidence`: ảnh/video ngắn minh chứng báo cáo (`evidence`). | Chỉ truy cập từ Worker bằng `SUPABASE_SERVICE_ROLE_KEY`; người dùng đọc qua `/api/files/:id`. |
 | **Upstash Redis Free** (REST `/pipeline`) | - Bộ đếm rate limit & cooldown có TTL (`limit:login:*`, `limit:otp:*`, `limit:reg:*`, `limit:listing:*`, `limit:chat:*`, `limit:upload:*`, `limit:report:*`).<br/>- Hạn mức email ngày (`quota:email:YYYY-MM-DD`, TTL 26h).<br/>- Hàng chờ `queue:ued:background_jobs` (chỉ chứa `jobId`).<br/>- Khóa phân tán consumer `lock:job:<jobId>` (`PX 30000`). | Dữ liệu ngắn hạn tự hết hạn theo TTL. Không chứa OTP dạng rõ, mật khẩu hay token phiên. |
 
 ---
 
-## 4.2. Tổng hợp Các bảng Cloudflare D1 (`0001` → `0012`)
+## 4.2. Tổng hợp Các bảng Cloudflare D1 (`0001` → `0013`)
 
 | Bảng | Migration nguồn | Khóa chính & Ràng buộc chính | Vai trò |
 | --- | --- | --- | --- |
@@ -25,7 +25,8 @@
 | `listings` | `0001`, `0004`, `0007` | `id` PK; `author_id` FK→`users`; `category_id` FK→`categories`; `moderation_status`, `fulfillment_status` | Tin đăng mua/tặng/tìm đồ tách riêng trạng thái duyệt và giao nhận. |
 | `moderation_logs` | `0001` | `id` PK; `listing_id` FK→`listings`; `manager_id` FK→`users` | Lịch sử các quyết định duyệt/từ chối bài đăng. |
 | `conversations` | `0001` | `id` PK; `UNIQUE(listing_id, buyer_id)` | Hội thoại 1-1 duy nhất cho mỗi cặp bài đăng + người hỏi. |
-| `messages` | `0001` | `id` PK; `conversation_id` FK→`conversations`; `sender_id` FK→`users` | Tin nhắn chat (polling mỗi 4s khi mở phòng chat). |
+| `messages` | `0001` | `id` PK; `conversation_id` FK→`conversations`; `sender_id` FK→`users` | Tin nhắn chat (cursor theo `rowid`, polling mỗi 4s). |
+| `conversation_reads` | `0013` | `PK(conversation_id, user_id)`; FK→`conversations`, `users`; `last_read_rowid` | Theo dõi vị trí tin nhắn đã đọc cuối cùng theo từng tài khoản. |
 | `reports` | `0001` | `id` PK; `reporter_id` FK→`users`; `status` IN (`pending`, `in_progress`, `resolved`) | Báo cáo vấn đề và kết quả xử lý của Manager. |
 | `attachments` | `0001`, `0003`, `0004`, `0005` | `id` PK; `purpose` IN (`listing`, `evidence`, `avatar`); `uploader_id` FK | Metadata tệp trên Supabase (hoặc `local_data_base64` khi local fallback). |
 | `system_settings` | `0007` | `key` PK | Lưu `support_contact` do Admin cấu hình. |
@@ -227,7 +228,7 @@ sequenceDiagram
 ### 4.6.2. Công khai, Bài đăng, Tệp, Chat, Báo cáo, Manager & Admin
 
 - `/api/health`, `/api/config`, `/api/categories`, `/api/listings*`, `DELETE /api/listings/:id` (đã gắn rate limit `30/15 phút`), `/api/files/upload`, `/api/files/:id`.
-- `/api/conversations*`, `/api/reports*`.
+- `/api/conversations`, `/api/conversations/unread-count`, `/api/conversations/:id/messages` (hỗ trợ `?limit=&before=&after=&markRead=`), `POST /api/conversations/:id/read`, `/api/reports*`.
 - `/api/manager/{listings*,reports*,students*,students/:id/lock}` (bộ API `/students/:id/reset-code` và `/force-reset-password` trả `403` cho SV đã xác nhận email, chỉ chạy khi `LEGACY_STUDENT_RESET_ENABLED="true"` cho SV cũ chưa xác nhận email).
 - `/api/admin/{overview,managers*,support-contact}` (`requireAdmin`) và `/api/admin/{listing-types,categories,item-conditions,pickup-areas}*` (`requireStaff`).
 - `/api/internal/jobs/drain` (`Admin` hoặc `X-Cron-Secret`).

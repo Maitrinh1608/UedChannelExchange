@@ -14,9 +14,10 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { APP_DISPLAY_NAME } from '../../lib/constants';
 
 export function StudentHeader() {
-  const { user, loading, logout, openAuthModal } = useAuth();
+  const { user, loading, unreadMessagesCount, logout, openAuthModal } = useAuth();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -64,7 +65,7 @@ export function StudentHeader() {
             alt="Logo UED"
             className="h-9 w-9 rounded-full border-2 border-[#facc15] bg-white object-cover"
           />
-          <span className="text-[1.06rem]">UedChannelExchange</span>
+          <span className="text-[1.06rem]">{APP_DISPLAY_NAME}</span>
         </Link>
 
         <nav className="flex flex-wrap items-center gap-1.5" aria-label="Điều hướng chính">
@@ -145,6 +146,14 @@ export function StudentHeader() {
               >
                 <MessageSquare size={16} />
                 <span>Tin nhắn</span>
+                {unreadMessagesCount > 0 && (
+                  <span
+                    className="ml-0.5 inline-flex min-w-[1.2rem] items-center justify-center rounded-full bg-[#facc15] px-1.5 py-0.5 text-[11px] font-bold leading-none text-[#123a6d]"
+                    aria-label={`${unreadMessagesCount} tin nhắn chưa đọc`}
+                  >
+                    {unreadMessagesCount > 99 ? '99+' : unreadMessagesCount}
+                  </span>
+                )}
               </NavLink>
               <NavLink
                 to="/my-reports"

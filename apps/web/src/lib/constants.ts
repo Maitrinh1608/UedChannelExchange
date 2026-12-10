@@ -1,3 +1,5 @@
+export const APP_DISPLAY_NAME = 'Trạm trao đổi UED';
+
 export const REPORT_ISSUE_TYPES = [
   'Hàng không đúng mô tả',
   'Thiết bị hỏng / không hoạt động',

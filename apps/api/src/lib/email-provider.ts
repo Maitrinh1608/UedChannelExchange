@@ -193,7 +193,10 @@ async function sendViaGmailApi(
     return tokenResult;
   }
 
-  const fromHeader = from.includes('<') ? from : `UedChannelExchange <${from}>`;
+  const appName = env.APP_NAME?.trim() || 'Trạm trao đổi UED';
+  const fromHeader = from.includes('<')
+    ? from
+    : `=?UTF-8?B?${utf8ToBase64(appName)}?= <${from}>`;
   const encodedSubject = `=?UTF-8?B?${utf8ToBase64(subject)}?=`;
   const encodedBody = utf8ToBase64(textBody);
 
@@ -296,14 +299,18 @@ async function sendViaResendApi(
   };
 }
 
-function buildOtpEmailContent(purpose: EmailOtpPurpose, otp: string): { subject: string; textBody: string } {
+function buildOtpEmailContent(
+  purpose: EmailOtpPurpose,
+  otp: string,
+  appName: string
+): { subject: string; textBody: string } {
   if (purpose === 'forgot_password') {
     return {
-      subject: `[UedChannelExchange] Mã đặt lại mật khẩu: ${otp}`,
+      subject: `[${appName}] Mã đặt lại mật khẩu: ${otp}`,
       textBody: [
         'Chào bạn,',
         '',
-        `Mã xác nhận để đặt lại mật khẩu tài khoản sinh viên UedChannelExchange của bạn là: ${otp}`,
+        `Mã xác nhận để đặt lại mật khẩu tài khoản sinh viên ${appName} của bạn là: ${otp}`,
         'Mã có hiệu lực trong 10 phút, dùng một lần và không chia sẻ cho người khác.',
         '',
         'Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này.',
@@ -313,11 +320,11 @@ function buildOtpEmailContent(purpose: EmailOtpPurpose, otp: string): { subject:
 
   if (purpose === 'profile_verify') {
     return {
-      subject: `[UedChannelExchange] Mã xác nhận email trường: ${otp}`,
+      subject: `[${appName}] Mã xác nhận email trường: ${otp}`,
       textBody: [
         'Chào bạn,',
         '',
-        `Mã xác nhận email trường cho tài khoản UedChannelExchange của bạn là: ${otp}`,
+        `Mã xác nhận email trường cho tài khoản ${appName} của bạn là: ${otp}`,
         'Mã có hiệu lực trong 10 phút, dùng một lần và không chia sẻ cho người khác.',
         '',
         'Nếu bạn không thực hiện thao tác này trong Hồ sơ cá nhân, vui lòng bỏ qua email này.',
@@ -326,11 +333,11 @@ function buildOtpEmailContent(purpose: EmailOtpPurpose, otp: string): { subject:
   }
 
   return {
-    subject: `[UedChannelExchange] Mã xác nhận đăng ký: ${otp}`,
+    subject: `[${appName}] Mã xác nhận đăng ký: ${otp}`,
     textBody: [
       'Chào bạn,',
       '',
-      `Mã xác nhận đăng ký tài khoản sinh viên UedChannelExchange của bạn là: ${otp}`,
+      `Mã xác nhận đăng ký tài khoản sinh viên ${appName} của bạn là: ${otp}`,
       'Mã có hiệu lực trong 10 phút, dùng một lần và không chia sẻ cho người khác.',
       '',
       'Nếu bạn không yêu cầu đăng ký, vui lòng bỏ qua email này.',
@@ -347,7 +354,8 @@ export async function sendOtpEmail(
   }
 
   const purpose: EmailOtpPurpose = req.purpose || 'register';
-  const { subject, textBody } = buildOtpEmailContent(purpose, req.otp);
+  const appName = env.APP_NAME?.trim() || 'Trạm trao đổi UED';
+  const { subject, textBody } = buildOtpEmailContent(purpose, req.otp, appName);
 
   const provider = getEmailProvider(env);
   if (provider === 'gmail') {

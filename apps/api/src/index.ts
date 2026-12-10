@@ -98,7 +98,7 @@ export function createApp() {
     const redisOk = redisCfg ? await redisPing(c.env) : false;
     return c.json({
       ok: true,
-      app: c.env.APP_NAME || 'UedChannelExchange',
+      app: c.env.APP_NAME || 'Trạm trao đổi UED',
       storageMode: isSupabaseConfigured(c.env)
         ? 'supabase'
         : c.env.LOCAL_STORAGE_FALLBACK === 'true'

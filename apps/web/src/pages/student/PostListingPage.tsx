@@ -183,7 +183,7 @@ export function PostListingPage() {
         <p className="page-sub">
           {isEdit
             ? 'Sau khi lưu chỉnh sửa, bài đăng sẽ chuyển về trạng thái Chờ duyệt để Manager kiểm tra nội dung mới.'
-            : 'Bài đăng sẽ được Manager duyệt nhanh trước khi hiển thị công khai trên UedChannelExchange.'}
+            : 'Bài đăng sẽ được Manager duyệt nhanh trước khi hiển thị công khai trên Trạm trao đổi UED.'}
         </p>
 
         {error && <div className="alert alert-error">{error}</div>}

@@ -1,6 +1,7 @@
-# UedChannelExchange
+# Trạm trao đổi UED (`ued-channel-exchange`)
 
-**UedChannelExchange** là kênh thanh lý, tặng 0đ và tìm đồ dùng sinh hoạt dành cho sinh viên **Trường Đại học Sư phạm – Đại học Đà Nẵng (UED)**.
+**Trạm trao đổi UED** là kênh thanh lý, tặng 0đ và tìm đồ dùng sinh hoạt dành cho sinh viên **Trường Đại học Sư phạm – Đại học Đà Nẵng (UED)**.
+Repo mã nguồn giữ định danh kỹ thuật `UedChannelExchange` và URL triển khai `https://ued-channel-exchange.ued-channel-exchange.workers.dev`.
 
 ## Kiến trúc & Công nghệ (100% gói miễn phí)
 
@@ -27,13 +28,13 @@
 UedChannelExchange/
 ├── apps/
 │   ├── api/
-│   │   ├── migrations/              # SQL migrations cho Cloudflare D1 (0001 -> 0012)
+│   │   ├── migrations/              # SQL migrations cho Cloudflare D1 (0001 -> 0013)
 │   │   └── src/                     # Backend Hono + TypeScript
 │   └── web/
 │       ├── .env.example             # Biến môi trường mẫu của Vite (VITE_API_BASE=/api)
 │       ├── public/                  # Tài nguyên tĩnh & _headers (Security Headers / CSP)
 │       └── src/                     # Frontend React + Vite + TypeScript
-├── docs/                            # Tài liệu đặc tả, đánh giá & checklist nghiệm thu (.md & .docx)
+├── docs/                            # Tài liệu đặc tả, đánh giá & checklist nghiệm thu (.md & Tram_trao_doi_UED_Tai_lieu_he_thong.docx)
 ├── scripts/
 │   ├── create-admin.mjs             # Script tạo tài khoản Admin đầu tiên (nhập mật khẩu ẩn)
 │   └── create-manager.mjs           # Script tạo tài khoản Manager qua CLI (tùy chọn)
@@ -133,7 +134,7 @@ Dự án **Supabase Free** có thể bị tự động tạm dừng (*paused*) s
   - (Tuỳ chọn thay thế nếu dùng Resend: `RESEND_API_KEY` & `EMAIL_FROM`)
   - `REGISTRATION_OTP_SECRET`, `QUEUE_ENCRYPTION_KEY`, `RESET_CODE_SECRET`, `CRON_SECRET`
 - **Biến cấu hình công khai (`wrangler.toml` / `.dev.vars.example`)**:
-  - `EMAIL_PROVIDER = "gmail"`, `EMAIL_DOMAIN = "ued.udn.vn"`, `EMAIL_VERIFICATION_ENABLED = "true"`, `EMAIL_DAILY_QUOTA = "90"`.
-  - `LEGACY_STUDENT_RESET_ENABLED = "true"`: cờ chuyển tiếp tạm thời giữ API khôi phục cũ phía backend chỉ cho tài khoản cũ chưa xác nhận email (`email_verified = 0`). Đổi sang `"false"` sau khi hoàn tất chuyển tiếp để đóng hẳn API này.
+  - `APP_NAME = "Trạm trao đổi UED"`, `EMAIL_PROVIDER = "gmail"`, `EMAIL_DOMAIN = "ued.udn.vn"`, `EMAIL_VERIFICATION_ENABLED = "true"`, `EMAIL_DAILY_QUOTA = "90"`.
+  - `LEGACY_STUDENT_RESET_ENABLED = "false"`: đã đóng API reset sinh viên qua Manager sau khi hoàn tất chuyển tiếp sang email trường.
   - **Chạy local (`.dev.vars`)**: mặc định đặt `EMAIL_VERIFICATION_ENABLED=false` để tránh vô tình gửi email thật; chỉ bật `true` trên máy khi đã điền đủ biến Redis và Gmail.
 - **Rate limit & bảo mật**: áp dụng bộ đếm nguyên tử có TTL trên Redis (dự phòng bằng bảng `rate_limits` trên D1 khi Redis gián đoạn), trả HTTP `429` kèm `Retry-After`. Kiểm tra CSRF/Origin cho các API ghi và áp dụng CSP chặt chẽ trong `apps/web/public/_headers` (không bật `wasm-unsafe-eval`, CDN ngoài hay `camera`).

@@ -8,8 +8,8 @@ Thư mục `apps/web/src/layout/` tách riêng khung hiển thị cho từng nh�
 
 | Vai trò sử dụng | Layout áp dụng | Header | Footer | Menu / Điều hướng hiển thị |
 | --- | --- | --- | --- | --- |
-| **Khách truy cập** | `PublicLayout` | `StudentHeader` | `StudentFooter` | Logo + tên `UedChannelExchange`, `Trang chủ`, `Đăng tin` (bấm mở modal Đăng nhập → redirect `/post`), `Đăng nhập / Đăng ký`. |
-| **Sinh viên (`student`)** | `PublicLayout` | `StudentHeader` | `StudentFooter` | `Trang chủ`, `Đăng tin` (`/post`), `Tin của tôi` (`/my-listings`), `Tin nhắn` (`/messages`), `Báo cáo` (`/my-reports`), nút tài khoản (Avatar + Tên đầy đủ + menu: `Hồ sơ cá nhân`, `Đăng xuất`). |
+| **Khách truy cập** | `PublicLayout` | `StudentHeader` | `StudentFooter` | Logo + tên `Trạm trao đổi UED`, `Trang chủ`, `Đăng tin` (bấm mở modal Đăng nhập → redirect `/post`), `Đăng nhập / Đăng ký`. |
+| **Sinh viên (`student`)** | `PublicLayout` | `StudentHeader` | `StudentFooter` | `Trang chủ`, `Đăng tin` (`/post`), `Tin của tôi` (`/my-listings`), `Tin nhắn` (`/messages` kèm badge số tin chưa đọc khi `> 0`), `Báo cáo` (`/my-reports`), nút tài khoản (Avatar + Tên đầy đủ + menu: `Hồ sơ cá nhân`, `Đăng xuất`). |
 | **Manager (`manager`) tại `/manager/*`** | `ManagerLayout` (`ManagementShell`) | `ManagerHeader` (nút Menu mobile, badge Manager, `Về trang chủ`, `Đăng xuất`) | `ManagerFooter` | Sidebar 2 nhóm: **Vận hành** (`Duyệt bài đăng`, `Sinh viên`, `Báo cáo & minh chứng`) và **Cấu hình bài đăng** (`Loại bài đăng`, `Danh mục đồ dùng`, `Tình trạng món đồ`, `Khu vực giao nhận`), kèm `Về trang chủ`, `Đăng xuất`. |
 | **Admin (`admin`) tại `/admin/*`** | `AdminLayout` (`ManagementShell`) | `AdminHeader` (nút Menu mobile, badge Admin, `Về trang chủ`, `Đăng xuất`) | `AdminFooter` | Sidebar 6 mục: `Tổng quan`, `Loại bài đăng`, `Danh mục đồ dùng`, `Tình trạng món đồ`, `Khu vực giao nhận`, `Tài khoản Manager`, kèm `Về trang chủ`, `Đăng xuất`. |
 

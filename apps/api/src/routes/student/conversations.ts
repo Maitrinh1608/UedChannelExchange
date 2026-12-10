@@ -9,6 +9,46 @@ export const conversationRoutes = new Hono<AppContextEnv>();
 
 conversationRoutes.use('*', requireAuth);
 
+const DEFAULT_PAGE_LIMIT = 25;
+const MAX_PAGE_LIMIT = 50;
+
+function parseMessageLimit(raw: string | undefined): number {
+  const n = Number.parseInt(raw || '', 10);
+  if (!Number.isFinite(n) || n < 1) return DEFAULT_PAGE_LIMIT;
+  return Math.min(n, MAX_PAGE_LIMIT);
+}
+
+function parsePositiveInt(raw: string | undefined): number | null {
+  if (!raw) return null;
+  if (!/^\d+$/.test(raw.trim())) return null;
+  const n = Number.parseInt(raw.trim(), 10);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+async function upsertConversationRead(
+  db: D1Database,
+  conversationId: string,
+  userId: string,
+  readAt: string,
+  readRowid: number
+) {
+  const nowIso = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT INTO conversation_reads (conversation_id, user_id, last_read_at, last_read_rowid, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(conversation_id, user_id) DO UPDATE SET
+         last_read_at = CASE
+           WHEN excluded.last_read_rowid > conversation_reads.last_read_rowid THEN excluded.last_read_at
+           ELSE conversation_reads.last_read_at
+         END,
+         last_read_rowid = MAX(conversation_reads.last_read_rowid, excluded.last_read_rowid),
+         updated_at = excluded.updated_at`
+    )
+    .bind(conversationId, userId, readAt, readRowid, nowIso)
+    .run();
+}
+
 conversationRoutes.post('/', requireStudent, async (c) => {
   const user = c.get('user')!;
   const limited = await enforceRateRules(c, [
@@ -56,12 +96,20 @@ conversationRoutes.post('/', requireStudent, async (c) => {
   const nowIso = new Date().toISOString();
 
   try {
-    await c.env.DB.prepare(
-      `INSERT INTO conversations (id, listing_id, buyer_id, seller_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    )
-      .bind(id, listing.id, user.id, listing.author_id, nowIso, nowIso)
-      .run();
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `INSERT INTO conversations (id, listing_id, buyer_id, seller_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(id, listing.id, user.id, listing.author_id, nowIso, nowIso),
+      c.env.DB.prepare(
+        `INSERT OR IGNORE INTO conversation_reads (conversation_id, user_id, last_read_at, last_read_rowid, updated_at)
+         VALUES (?, ?, ?, 0, ?)`
+      ).bind(id, user.id, nowIso, nowIso),
+      c.env.DB.prepare(
+        `INSERT OR IGNORE INTO conversation_reads (conversation_id, user_id, last_read_at, last_read_rowid, updated_at)
+         VALUES (?, ?, ?, 0, ?)`
+      ).bind(id, listing.author_id, nowIso, nowIso),
+    ]);
     return c.json({ conversationId: id, reused: false }, 201);
   } catch {
     const fallback = await c.env.DB.prepare(
@@ -76,6 +124,29 @@ conversationRoutes.post('/', requireStudent, async (c) => {
   }
 });
 
+conversationRoutes.get('/unread-count', async (c) => {
+  const user = c.get('user')!;
+  const row = await c.env.DB.prepare(
+    `SELECT
+       COUNT(m.id) AS unread_messages,
+       COUNT(DISTINCT c.id) AS unread_conversations
+     FROM conversations c
+     JOIN messages m ON m.conversation_id = c.id
+     LEFT JOIN conversation_reads cr
+       ON cr.conversation_id = c.id AND cr.user_id = ?
+     WHERE (c.buyer_id = ? OR c.seller_id = ?)
+       AND m.sender_id != ?
+       AND m.rowid > COALESCE(cr.last_read_rowid, 0)`
+  )
+    .bind(user.id, user.id, user.id, user.id)
+    .first<{ unread_messages: number; unread_conversations: number }>();
+
+  return c.json({
+    unreadCount: Number(row?.unread_messages || 0),
+    unreadConversationsCount: Number(row?.unread_conversations || 0),
+  });
+});
+
 conversationRoutes.get('/', async (c) => {
   const user = c.get('user')!;
   const result = await c.env.DB.prepare(
@@ -84,16 +155,24 @@ conversationRoutes.get('/', async (c) => {
             l.fulfillment_status AS listing_fulfillment_status,
             buyer.full_name AS buyer_name,
             seller.full_name AS seller_name,
-            (SELECT m.body FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message,
-            (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_at
+            (SELECT m.body FROM messages m WHERE m.conversation_id = c.id ORDER BY m.rowid DESC LIMIT 1) AS last_message,
+            (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.rowid DESC LIMIT 1) AS last_message_at,
+            COALESCE((SELECT MAX(m.rowid) FROM messages m WHERE m.conversation_id = c.id), 0) AS last_message_rowid,
+            (SELECT COUNT(*)
+             FROM messages m
+             LEFT JOIN conversation_reads cr
+               ON cr.conversation_id = c.id AND cr.user_id = ?
+             WHERE m.conversation_id = c.id
+               AND m.sender_id != ?
+               AND m.rowid > COALESCE(cr.last_read_rowid, 0)) AS unread_count
      FROM conversations c
      JOIN listings l ON l.id = c.listing_id
      JOIN users buyer ON buyer.id = c.buyer_id
      JOIN users seller ON seller.id = c.seller_id
      WHERE c.buyer_id = ? OR c.seller_id = ?
-     ORDER BY COALESCE(last_message_at, c.updated_at) DESC`
+     ORDER BY COALESCE(last_message_at, c.updated_at) DESC, last_message_rowid DESC`
   )
-    .bind(user.id, user.id)
+    .bind(user.id, user.id, user.id, user.id)
     .all<{
       id: string;
       listing_id: string;
@@ -109,24 +188,33 @@ conversationRoutes.get('/', async (c) => {
       seller_name: string;
       last_message: string | null;
       last_message_at: string | null;
+      last_message_rowid: number;
+      unread_count: number;
     }>();
 
   // CHÚ Ý: Không bao giờ trả về student_id trong chat!
-  const conversations = (result.results || []).map((row) => ({
-    id: row.id,
-    listingId: row.listing_id,
-    listingTitle: row.listing_title,
-    listingType: row.listing_type,
-    listingPrice: row.listing_price,
-    listingFulfillmentStatus: row.listing_fulfillment_status,
-    counterpartName: row.buyer_id === user.id ? row.seller_name : row.buyer_name,
-    isBuyer: row.buyer_id === user.id,
-    lastMessage: row.last_message,
-    lastMessageAt: row.last_message_at || row.updated_at,
-    createdAt: row.created_at,
-  }));
+  let totalUnreadCount = 0;
+  const conversations = (result.results || []).map((row) => {
+    const unreadCount = Number(row.unread_count || 0);
+    totalUnreadCount += unreadCount;
+    return {
+      id: row.id,
+      listingId: row.listing_id,
+      listingTitle: row.listing_title,
+      listingType: row.listing_type,
+      listingPrice: row.listing_price,
+      listingFulfillmentStatus: row.listing_fulfillment_status,
+      counterpartName: row.buyer_id === user.id ? row.seller_name : row.buyer_name,
+      isBuyer: row.buyer_id === user.id,
+      lastMessage: row.last_message,
+      lastMessageAt: row.last_message_at || row.updated_at,
+      unreadCount,
+      hasUnread: unreadCount > 0,
+      createdAt: row.created_at,
+    };
+  });
 
-  return c.json({ conversations });
+  return c.json({ conversations, totalUnreadCount });
 });
 
 conversationRoutes.get('/:id/messages', async (c) => {
@@ -164,26 +252,114 @@ conversationRoutes.get('/:id/messages', async (c) => {
     return c.json({ error: 'Không tìm thấy cuộc trò chuyện.' }, 404);
   }
 
-  // CHỈ 2 người tham gia mới được đọc tin nhắn
+  // CHỈ 2 người tham gia mới được đọc tin nhắn (áp dụng cho cả tin gần nhất, tin cũ và trạng thái đọc)
   if (conv.buyer_id !== user.id && conv.seller_id !== user.id) {
     return c.json({ error: 'Bạn không có quyền xem cuộc trò chuyện này.' }, 403);
   }
 
-  const msgs = await c.env.DB.prepare(
-    `SELECT m.id, m.sender_id, u.full_name AS sender_name, m.body, m.created_at
-     FROM messages m
-     JOIN users u ON u.id = m.sender_id
-     WHERE m.conversation_id = ?
-     ORDER BY m.created_at ASC`
-  )
-    .bind(id)
-    .all<{
-      id: string;
-      sender_id: string;
-      sender_name: string;
-      body: string;
-      created_at: string;
-    }>();
+  const limit = parseMessageLimit(c.req.query('limit'));
+  const beforeCursor = parsePositiveInt(c.req.query('before'));
+  const afterCursor = parsePositiveInt(c.req.query('after'));
+  const markReadParam = c.req.query('markRead');
+
+  if (c.req.query('before') !== undefined && beforeCursor === null) {
+    return c.json({ error: 'Con trỏ phân trang tin cũ không hợp lệ.' }, 400);
+  }
+  if (c.req.query('after') !== undefined && afterCursor === null) {
+    return c.json({ error: 'Con trỏ phân trang tin mới không hợp lệ.' }, 400);
+  }
+
+  let rows: Array<{
+    seq: number;
+    id: string;
+    sender_id: string;
+    sender_name: string;
+    body: string;
+    created_at: string;
+  }> = [];
+  let hasMore = false;
+
+  if (afterCursor !== null) {
+    const res = await c.env.DB.prepare(
+      `SELECT m.rowid AS seq, m.id, m.sender_id, u.full_name AS sender_name, m.body, m.created_at
+       FROM messages m
+       JOIN users u ON u.id = m.sender_id
+       WHERE m.conversation_id = ? AND m.rowid > ?
+       ORDER BY m.rowid ASC
+       LIMIT ?`
+    )
+      .bind(id, afterCursor, limit)
+      .all<{
+        seq: number;
+        id: string;
+        sender_id: string;
+        sender_name: string;
+        body: string;
+        created_at: string;
+      }>();
+    rows = res.results || [];
+  } else if (beforeCursor !== null) {
+    const res = await c.env.DB.prepare(
+      `SELECT m.rowid AS seq, m.id, m.sender_id, u.full_name AS sender_name, m.body, m.created_at
+       FROM messages m
+       JOIN users u ON u.id = m.sender_id
+       WHERE m.conversation_id = ? AND m.rowid < ?
+       ORDER BY m.rowid DESC
+       LIMIT ?`
+    )
+      .bind(id, beforeCursor, limit + 1)
+      .all<{
+        seq: number;
+        id: string;
+        sender_id: string;
+        sender_name: string;
+        body: string;
+        created_at: string;
+      }>();
+    const desc = res.results || [];
+    hasMore = desc.length > limit;
+    rows = desc.slice(0, limit).reverse();
+  } else {
+    const res = await c.env.DB.prepare(
+      `SELECT m.rowid AS seq, m.id, m.sender_id, u.full_name AS sender_name, m.body, m.created_at
+       FROM messages m
+       JOIN users u ON u.id = m.sender_id
+       WHERE m.conversation_id = ?
+       ORDER BY m.rowid DESC
+       LIMIT ?`
+    )
+      .bind(id, limit + 1)
+      .all<{
+        seq: number;
+        id: string;
+        sender_id: string;
+        sender_name: string;
+        body: string;
+        created_at: string;
+      }>();
+    const desc = res.results || [];
+    hasMore = desc.length > limit;
+    rows = desc.slice(0, limit).reverse();
+  }
+
+  // Mặc định khi mở hội thoại (không phải tải lịch sử cũ và không truyền markRead=0) thì đánh dấu đã đọc tới tin mới nhất
+  const shouldMarkRead = beforeCursor === null && markReadParam !== '0';
+  if (shouldMarkRead) {
+    const latestInBatch = rows.length > 0 ? rows[rows.length - 1] : null;
+    if (latestInBatch) {
+      await upsertConversationRead(
+        c.env.DB,
+        id,
+        user.id,
+        latestInBatch.created_at,
+        Number(latestInBatch.seq)
+      );
+    } else if (afterCursor === null) {
+      await upsertConversationRead(c.env.DB, id, user.id, new Date().toISOString(), 0);
+    }
+  }
+
+  const nextCursor = rows.length > 0 && hasMore ? String(rows[0].seq) : null;
 
   return c.json({
     conversation: {
@@ -196,7 +372,8 @@ conversationRoutes.get('/:id/messages', async (c) => {
       listingFulfillmentStatus: conv.listing_fulfillment_status,
       counterpartName: conv.buyer_id === user.id ? conv.seller_name : conv.buyer_name,
     },
-    messages: (msgs.results || []).map((m) => ({
+    messages: rows.map((m) => ({
+      seq: Number(m.seq),
       id: m.id,
       senderId: m.sender_id,
       senderName: m.sender_name,
@@ -204,7 +381,45 @@ conversationRoutes.get('/:id/messages', async (c) => {
       body: m.body,
       createdAt: m.created_at,
     })),
+    hasMore,
+    nextCursor,
   });
+});
+
+conversationRoutes.post('/:id/read', async (c) => {
+  const user = c.get('user')!;
+  const id = c.req.param('id');
+
+  const conv = await c.env.DB.prepare(
+    'SELECT id, buyer_id, seller_id FROM conversations WHERE id = ?'
+  )
+    .bind(id)
+    .first<{ id: string; buyer_id: string; seller_id: string }>();
+
+  if (!conv) {
+    return c.json({ error: 'Không tìm thấy cuộc trò chuyện.' }, 404);
+  }
+  if (conv.buyer_id !== user.id && conv.seller_id !== user.id) {
+    return c.json({ error: 'Bạn không có quyền truy cập cuộc trò chuyện này.' }, 403);
+  }
+
+  const latest = await c.env.DB.prepare(
+    `SELECT rowid AS seq, created_at
+     FROM messages
+     WHERE conversation_id = ?
+     ORDER BY rowid DESC
+     LIMIT 1`
+  )
+    .bind(id)
+    .first<{ seq: number; created_at: string }>();
+
+  if (latest) {
+    await upsertConversationRead(c.env.DB, id, user.id, latest.created_at, Number(latest.seq));
+  } else {
+    await upsertConversationRead(c.env.DB, id, user.id, new Date().toISOString(), 0);
+  }
+
+  return c.json({ ok: true });
 });
 
 conversationRoutes.post('/:id/messages', async (c) => {
@@ -243,20 +458,28 @@ conversationRoutes.post('/:id/messages', async (c) => {
   const msgId = generateId();
   const nowIso = new Date().toISOString();
 
-  await c.env.DB.prepare(
+  const inserted = await c.env.DB.prepare(
     `INSERT INTO messages (id, conversation_id, sender_id, body, created_at)
-     VALUES (?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?)
+     RETURNING rowid AS seq`
   )
     .bind(msgId, id, user.id, parsed.data.body, nowIso)
-    .run();
+    .first<{ seq: number }>();
+
+  const seq = Number(inserted?.seq || 0);
 
   await c.env.DB.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?')
     .bind(nowIso, id)
     .run();
 
+  if (seq > 0) {
+    await upsertConversationRead(c.env.DB, id, user.id, nowIso, seq);
+  }
+
   return c.json(
     {
       message: {
+        seq,
         id: msgId,
         senderId: user.id,
         senderName: user.fullName,

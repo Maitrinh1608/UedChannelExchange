@@ -556,7 +556,7 @@ export function AuthModal() {
         <div className="row-between" style={{ marginBottom: '0.75rem' }}>
           <h2 id="auth-modal-title" style={{ margin: 0, fontSize: '1.2rem', color: '#123a6d' }}>
             {view === 'login'
-              ? 'Đăng nhập UedChannelExchange'
+              ? 'Đăng nhập Trạm trao đổi UED'
               : view === 'register'
                 ? 'Đăng ký sinh viên UED'
                 : 'Đặt lại mật khẩu'}

@@ -158,10 +158,13 @@ export interface ConversationSummary {
   isBuyer: boolean;
   lastMessage: string | null;
   lastMessageAt: string;
+  unreadCount: number;
+  hasUnread: boolean;
   createdAt: string;
 }
 
 export interface ChatMessage {
+  seq?: number;
   id: string;
   senderId: string;
   senderName: string;
@@ -200,7 +203,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     throw new ApiError(
       (data && typeof data.error === 'string' && data.error) ||
-        `Yêu cầu thất bại (mã lỗi ${res.status}).`,
+      `Yêu cầu thất bại (mã lỗi ${res.status}).`,
       res.status
     );
   }
@@ -335,6 +338,7 @@ export const api = {
   getCategories: () => request<{ categories: Category[] }>('/categories'),
   getConfig: () =>
     request<{
+      appName?: string;
       listingTypes: ListingTypeConfig[];
       categories: Category[];
       itemConditions: ItemConditionConfig[];
@@ -388,9 +392,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ listingId }),
     }),
-  getConversations: () => request<{ conversations: ConversationSummary[] }>('/conversations'),
-  getMessages: (conversationId: string) =>
-    request<{
+  getUnreadMessagesCount: () =>
+    request<{ unreadCount: number; unreadConversationsCount: number }>('/conversations/unread-count'),
+  getConversations: () =>
+    request<{ conversations: ConversationSummary[]; totalUnreadCount: number }>('/conversations'),
+  getMessages: (
+    conversationId: string,
+    params?: { limit?: number; before?: string; after?: number; markRead?: boolean }
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.before) qs.set('before', params.before);
+    if (params?.after !== undefined) qs.set('after', String(params.after));
+    if (params?.markRead === false) qs.set('markRead', '0');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{
       conversation: {
         id: string;
         listingId: string;
@@ -402,7 +418,12 @@ export const api = {
         counterpartName: string;
       };
       messages: ChatMessage[];
-    }>(`/conversations/${conversationId}/messages`),
+      hasMore: boolean;
+      nextCursor: string | null;
+    }>(`/conversations/${conversationId}/messages${suffix}`);
+  },
+  markConversationRead: (conversationId: string) =>
+    request<{ ok: boolean }>(`/conversations/${conversationId}/read`, { method: 'POST' }),
   sendMessage: (conversationId: string, body: string) =>
     request<{ message: ChatMessage }>(`/conversations/${conversationId}/messages`, {
       method: 'POST',

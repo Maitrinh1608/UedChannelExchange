@@ -78,6 +78,6 @@
   - `npm.cmd test`: chạy Vitest (`tests/validation-and-text.test.ts` + `tests/api.test.ts`).
   - `npm.cmd run build`: build frontend `apps/web/dist` và chạy `typecheck`.
 - **Migration & Deploy**:
-  - Chạy `npx.cmd wrangler d1 migrations apply ued-channel-exchange-db --remote` **trước** `npm.cmd run deploy` khi có file SQL mới trong `apps/api/migrations/` (hiện có `0001` → `0012`).
+  - Chạy `npx.cmd wrangler d1 migrations apply ued-channel-exchange-db --remote` **trước** `npm.cmd run deploy` khi có file SQL mới trong `apps/api/migrations/` (hiện có `0001` → `0013`).
 - **Cách đọc `GET /api/health`**:
   - `ok: true`, `storageMode: "supabase"`, `redisConfigured: true`, `redisReachable: true`, `emailProvider: "gmail"`, `emailProviderConfigured: true`, `emailVerificationEnabled: true`, `emailDomain: "ued.udn.vn"`.

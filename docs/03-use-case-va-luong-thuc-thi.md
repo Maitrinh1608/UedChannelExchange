@@ -120,7 +120,7 @@
 - **Chi tiết giữ nguyên theo quy tắc V1**:
   - `UC-STU-06`: `/post` → `POST /api/listings` (tối đa 5 bài/giờ, 4 ảnh `<= 2 MB`, kiểm tra `pricingRule` & cấu hình đang bật).
   - `UC-STU-07`: `/my-listings`, `/listings/:id/edit` → `PUT /listings/:id` (về `pending`), `PATCH .../fulfillment` (`available`/`reserved`/`completed`), `DELETE /listings/:id` (đã gắn rate limit `30/15 phút`).
-  - `UC-STU-08`: `/messages` → `POST /conversations` (tái sử dụng theo `listing_id + buyer_id`), `POST .../messages` (`30 tin/phút`).
+  - `UC-STU-08`: `/messages` → `POST /conversations` (tái sử dụng theo `listing_id + buyer_id`), `GET /conversations` (sắp theo hoạt động mới nhất + `unreadCount`/`hasUnread`/`totalUnreadCount`), `GET /conversations/unread-count` (badge trên header), `GET /conversations/:id/messages?limit=&before=&after=&markRead=` (tải 25 tin mới nhất, phân trang con trỏ bằng `rowid` khi cuộn lên đầu mà giữ vị trí đọc, polling `after=` tự cuộn nếu ở cuối hoặc hiện nút `"Có tin nhắn mới"` nếu đang đọc lịch sử), `POST /conversations/:id/read` (cập nhật `conversation_reads`), `POST .../messages` (`30 tin/phút`). Kiểm tra chặt quyền tham gia hội thoại (`403` cho người ngoài).
   - `UC-STU-09`: `/my-reports` → `POST /files/upload` (`evidence`: ảnh `<= 5 MB`, video `<= 15 MB`, tối đa 3 tệp) → `POST /reports` (`5/giờ`).
 
 ---

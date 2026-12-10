@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { APP_DISPLAY_NAME } from '../../lib/constants';
 
 export function StudentFooter() {
   const { user, openAuthModal } = useAuth();
@@ -15,7 +16,7 @@ export function StudentFooter() {
                 alt="Logo UED"
                 className="h-8 w-8 rounded-full border-2 border-[#facc15] bg-white object-cover"
               />
-              <strong className="text-base text-white">UedChannelExchange</strong>
+              <strong className="text-base text-white">{APP_DISPLAY_NAME}</strong>
             </div>
             <p className="m-0 leading-relaxed">
               Kênh trao đổi vật dụng dành riêng cho sinh viên Trường Đại
@@ -106,7 +107,7 @@ export function StudentFooter() {
         </div>
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/15 pt-4 text-xs text-white/70">
-          <span>© {new Date().getFullYear()} UedChannelExchange</span>
+          <span>© {new Date().getFullYear()} {APP_DISPLAY_NAME}</span>
           <span>
             Phát triển bởi{' '}
             <a

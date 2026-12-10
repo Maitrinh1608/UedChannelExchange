@@ -5,7 +5,7 @@
 ## 1.1. Bài toán, Mục tiêu và Phạm vi V1
 
 ### Bài toán và mục tiêu
-Sinh viên Trường Đại học Sư phạm – Đại học Đà Nẵng (UED) có nhu cầu thanh lý đồ dùng cũ (quạt, bàn học, giáo trình, xe đạp), tặng đồ miễn phí `0đ` hoặc đăng tin tìm mua đồ quanh khu vực trường, KTX UED và Hòa Khánh. **UedChannelExchange** cung cấp một kênh tập trung dành riêng cho cộng đồng UED với quy trình kiểm duyệt trước khi công khai, nhắn tin trực tiếp, báo cáo vi phạm có minh chứng và xác nhận sinh viên qua email trường `@ued.udn.vn`.
+Sinh viên Trường Đại học Sư phạm – Đại học Đà Nẵng (UED) có nhu cầu thanh lý đồ dùng cũ (quạt, bàn học, giáo trình, xe đạp), tặng đồ miễn phí `0đ` hoặc đăng tin tìm mua đồ quanh khu vực trường, KTX UED và Hòa Khánh. **Trạm trao đổi UED** cung cấp một kênh tập trung dành riêng cho cộng đồng UED với quy trình kiểm duyệt trước khi công khai, nhắn tin trực tiếp (có badge chưa đọc và tải lịch sử theo con trỏ), báo cáo vi phạm có minh chứng và xác nhận sinh viên qua email trường `@ued.udn.vn`.
 
 ### Phạm vi hiện tại (Đã thấy trong code)
 - **Hỗ trợ**:

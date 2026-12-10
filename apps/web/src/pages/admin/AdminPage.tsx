@@ -244,7 +244,7 @@ export function AdminPage({ section }: { section: AdminSection }) {
     <AdminLayout portalTitle="Quản trị hệ thống" navItems={ADMIN_NAV_ITEMS}>
       <h1 className="page-heading">{sectionHeading}</h1>
       <p className="page-sub">
-        Cấu hình dữ liệu hệ thống UedChannelExchange và quản lý tài khoản Manager.
+        Cấu hình dữ liệu hệ thống Trạm trao đổi UED và quản lý tài khoản Manager.
       </p>
 
       {error && <div className="alert alert-error">{error}</div>}

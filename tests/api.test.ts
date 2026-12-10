@@ -99,7 +99,7 @@ describe('UedChannelExchange API End-to-End Integration', () => {
 
     env = {
       DB: createSqliteD1Adapter(sqlite),
-      APP_NAME: 'UedChannelExchange',
+      APP_NAME: 'Trạm trao đổi UED',
       LOCAL_STORAGE_FALLBACK: 'true',
       SUPABASE_LISTING_BUCKET: 'ued-listing-images',
       SUPABASE_EVIDENCE_BUCKET: 'ued-report-evidence',
@@ -456,6 +456,77 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     expect(((await c2.json()) as { conversationId: string }).conversationId).toBe(convId);
 
     expect((await req(`/api/conversations/${convId}/messages`, { cookie: studentCCookie })).status).toBe(403);
+    expect((await req(`/api/conversations/${convId}/messages?before=1&limit=10`, { cookie: studentCCookie })).status).toBe(403);
+    expect((await req(`/api/conversations/${convId}/read`, { method: 'POST', cookie: studentCCookie })).status).toBe(403);
+
+    // Student B sends 5 messages -> Student A sees unreadCount = 5 in /unread-count and /conversations, sorted to top
+    for (let i = 1; i <= 5; i++) {
+      const mRes = await req(`/api/conversations/${convId}/messages`, {
+        method: 'POST',
+        cookie: studentBCookie,
+        json: { body: `Tin nhắn số ${i}` },
+      });
+      expect(mRes.status).toBe(201);
+    }
+
+    const unreadA1 = (await (await req('/api/conversations/unread-count', { cookie: studentACookie })).json()) as {
+      unreadCount: number;
+    };
+    expect(unreadA1.unreadCount).toBe(5);
+    // Student B (sender) does NOT have unread for own sent messages
+    const unreadB1 = (await (await req('/api/conversations/unread-count', { cookie: studentBCookie })).json()) as {
+      unreadCount: number;
+    };
+    expect(unreadB1.unreadCount).toBe(0);
+
+    // Cursor pagination for Student A: latest 2 with markRead=0 keeps unreadCount=5, then before cursor loads older 2 -> 1 -> hasMore=false
+    const pageLatest = (await (
+      await req(`/api/conversations/${convId}/messages?limit=2&markRead=0`, { cookie: studentACookie })
+    ).json()) as {
+      messages: Array<{ seq: number; body: string }>;
+      hasMore: boolean;
+      nextCursor: string | null;
+    };
+    expect(pageLatest.messages.map((m) => m.body)).toEqual(['Tin nhắn số 4', 'Tin nhắn số 5']);
+    expect(pageLatest.hasMore).toBe(true);
+    expect(pageLatest.nextCursor).toBeTruthy();
+
+    const unreadStill5 = (await (await req('/api/conversations/unread-count', { cookie: studentACookie })).json()) as {
+      unreadCount: number;
+    };
+    expect(unreadStill5.unreadCount).toBe(5);
+
+    const pageOlder = (await (
+      await req(`/api/conversations/${convId}/messages?limit=2&before=${pageLatest.nextCursor}`, {
+        cookie: studentACookie,
+      })
+    ).json()) as {
+      messages: Array<{ seq: number; body: string }>;
+      hasMore: boolean;
+      nextCursor: string | null;
+    };
+    expect(pageOlder.messages.map((m) => m.body)).toEqual(['Tin nhắn số 2', 'Tin nhắn số 3']);
+    expect(pageOlder.hasMore).toBe(true);
+
+    const pageOldest = (await (
+      await req(`/api/conversations/${convId}/messages?limit=2&before=${pageOlder.nextCursor}`, {
+        cookie: studentACookie,
+      })
+    ).json()) as {
+      messages: Array<{ seq: number; body: string }>;
+      hasMore: boolean;
+      nextCursor: string | null;
+    };
+    expect(pageOldest.messages.map((m) => m.body)).toEqual(['Tin nhắn số 1']);
+    expect(pageOldest.hasMore).toBe(false);
+    expect(pageOldest.nextCursor).toBeNull();
+
+    // Student A reads latest -> unreadCount drops to 0
+    expect((await req(`/api/conversations/${convId}/read`, { method: 'POST', cookie: studentACookie })).status).toBe(200);
+    const unreadA2 = (await (await req('/api/conversations/unread-count', { cookie: studentACookie })).json()) as {
+      unreadCount: number;
+    };
+    expect(unreadA2.unreadCount).toBe(0);
 
     // Report with private video evidence
     const form = new FormData();
@@ -1951,7 +2022,8 @@ describe('UedChannelExchange API End-to-End Integration', () => {
       const sendData = (await sendRes.json()) as { jobId: string; status: string };
       expect(sendData.status).toBe('accepted');
 
-      expect(capturedRawMime).toContain('From: UedChannelExchange <sender.test@gmail.com>');
+      const expectedB64Brand = Buffer.from('Trạm trao đổi UED', 'utf8').toString('base64');
+      expect(capturedRawMime).toContain(`From: =?UTF-8?B?${expectedB64Brand}?= <sender.test@gmail.com>`);
       expect(capturedRawMime).toContain('To: 0008887771@ued.udn.vn');
       expect(capturedRawMime).toContain('Subject: =?UTF-8?B?');
 
