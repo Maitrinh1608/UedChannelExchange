@@ -969,13 +969,39 @@ describe('UedChannelExchange API End-to-End Integration', () => {
     expect(mgrUser.studentId).toBe('mgr-quan-ly-ktx-ued');
   });
 
-  it('10. Admin/Manager session policy (session cookie, 30m idle, 8h max, logout revocation) & Admin Overview API', async () => {
-    // Student login sets Max-Age=1209600; Admin login sets session cookie (no Max-Age)
+  it('10. Student (session cookie, 60m idle, 24h max) & Admin/Manager (30m idle, 8h max) session policy & Admin Overview API', async () => {
+    // Both Student and Admin/Manager set session cookie (no Max-Age)
     const stuLogin = await req('/api/auth/login', {
       method: 'POST',
       json: { studentId: '0001202601', password: 'NewPassword123!' },
     });
-    expect(stuLogin.headers.get('set-cookie')).toContain('Max-Age=1209600');
+    const stuSetCookie = stuLogin.headers.get('set-cookie') || '';
+    expect(stuSetCookie).not.toContain('Max-Age=');
+    const freshStudentCookie = extractCookie(stuLogin);
+
+    // Verify Student session expires_at <= 24h, passive unread-count poll does NOT extend last_active_at, and 61m idle expires it
+    const stuSessRow = sqlite
+      .prepare(
+        `SELECT s.id, s.expires_at, s.created_at, s.last_active_at
+         FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE u.student_id = '0001202601'
+         ORDER BY s.created_at DESC LIMIT 1`
+      )
+      .get() as { id: string; expires_at: string; created_at: string; last_active_at: string };
+    const stuTtlDiffMs = new Date(stuSessRow.expires_at).getTime() - new Date(stuSessRow.created_at).getTime();
+    expect(stuTtlDiffMs).toBeGreaterThan(23 * 3600 * 1000);
+    expect(stuTtlDiffMs).toBeLessThanOrEqual(24 * 3600 * 1000 + 1000);
+
+    await req('/api/conversations/unread-count', { cookie: freshStudentCookie });
+    const afterPassivePoll = sqlite
+      .prepare('SELECT last_active_at FROM sessions WHERE id = ?')
+      .get(stuSessRow.id) as { last_active_at: string };
+    expect(afterPassivePoll.last_active_at).toBe(stuSessRow.last_active_at);
+
+    const past61m = new Date(Date.now() - 61 * 60 * 1000).toISOString();
+    sqlite.prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?').run(past61m, stuSessRow.id);
+    const stuMeIdle = (await (await req('/api/auth/me', { cookie: freshStudentCookie })).json()) as { user: unknown };
+    expect(stuMeIdle.user).toBeNull();
 
     const admLogin = await req('/api/auth/login', {
       method: 'POST',

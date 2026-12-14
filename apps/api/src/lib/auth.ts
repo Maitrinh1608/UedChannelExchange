@@ -11,7 +11,8 @@ import {
 } from './rate-limit';
 
 export const SESSION_COOKIE_NAME = 'ued_session';
-export const STUDENT_SESSION_TTL_SECONDS = 60 * 60 * 24 * 14; // 14 ngày
+export const STUDENT_IDLE_TTL_MS = 60 * 60 * 1000; // 60 phút không thao tác
+export const STUDENT_MAX_TTL_MS = 24 * 60 * 60 * 1000; // Tối đa 24 giờ
 export const STAFF_IDLE_TTL_MS = 30 * 60 * 1000; // 30 phút không hoạt động
 export const STAFF_MAX_TTL_MS = 8 * 60 * 60 * 1000; // Tối đa 8 giờ
 
@@ -42,7 +43,7 @@ export async function createSession(
   const now = new Date();
   const nowIso = now.toISOString();
   const isStaff = effectiveRole === 'admin' || effectiveRole === 'manager';
-  const ttlMs = isStaff ? STAFF_MAX_TTL_MS : STUDENT_SESSION_TTL_SECONDS * 1000;
+  const ttlMs = isStaff ? STAFF_MAX_TTL_MS : STUDENT_MAX_TTL_MS;
   const expiresAt = new Date(now.getTime() + ttlMs);
 
   await c.env.DB.prepare(
@@ -57,7 +58,6 @@ export async function createSession(
     secure: isHttpsRequest(c),
     sameSite: 'Lax',
     path: '/',
-    ...(isStaff ? {} : { maxAge: STUDENT_SESSION_TTL_SECONDS }),
   });
 
   return sessionId;
@@ -81,7 +81,14 @@ export async function destroySession(c: Context<AppContextEnv>): Promise<void> {
 
 function isPassiveSessionCheck(path: string, method: string): boolean {
   if (method !== 'GET') return false;
-  if (path === '/api/auth/me' || path === '/api/health') return true;
+  if (
+    path === '/api/auth/me' ||
+    path === '/api/health' ||
+    path === '/api/conversations/unread-count' ||
+    path === '/api/conversations'
+  ) {
+    return true;
+  }
   return /^\/api\/conversations\/[^/]+\/messages$/.test(path);
 }
 
@@ -134,7 +141,8 @@ export const attachAuthMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
       const isStaff = row.role === 'admin' || row.role === 'manager';
       const maxExpired = new Date(row.session_expires_at).getTime() <= nowMs;
       const lastActiveMs = new Date(row.session_last_active_at || row.session_created_at).getTime();
-      const idleExpired = isStaff && nowMs - lastActiveMs > STAFF_IDLE_TTL_MS;
+      const idleTtlMs = isStaff ? STAFF_IDLE_TTL_MS : STUDENT_IDLE_TTL_MS;
+      const idleExpired = nowMs - lastActiveMs > idleTtlMs;
 
       if (maxExpired || idleExpired || row.is_locked === 1) {
         await c.env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(row.session_id).run();
@@ -166,7 +174,7 @@ export const attachAuthMiddleware: MiddlewareHandler<AppContextEnv> = async (c, 
         c.set('sessionId', row.session_id);
 
         // Chỉ gia hạn mốc không hoạt động trên các request tương tác (tránh polling/passive check tự kéo dài phiên)
-        if (isStaff && !isPassiveSessionCheck(c.req.path, c.req.method)) {
+        if (!isPassiveSessionCheck(c.req.path, c.req.method)) {
           await c.env.DB.prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?')
             .bind(nowIso, row.session_id)
             .run();

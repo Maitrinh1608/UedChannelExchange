@@ -9,8 +9,8 @@
 | **Tên Cookie** | `ued_session` | `ued_session` |
 | **Thuộc tính Cookie** | `HttpOnly`, `SameSite=Lax`, `Secure` (khi HTTPS) | `HttpOnly`, `SameSite=Lax`, `Secure` (khi HTTPS) |
 | **Lưu trữ token** | Băm `SHA-256` (`sessions.token_hash`) | Băm `SHA-256` (`sessions.token_hash`) |
-| **Thời hạn tối đa** | 14 ngày (`Max-Age=1209600`) | 8 giờ (`STAFF_MAX_TTL_MS = 28.800.000 ms`), không set `Max-Age` (session cookie) |
-| **Idle timeout** | Không áp dụng riêng | **30 phút** (`STAFF_IDLE_TTL_MS`), chỉ gia hạn `last_active_at` khi có request tương tác; các endpoint polling passive (`/api/auth/me`, `/api/health`, `GET /api/conversations/:id/messages`) không kéo dài phiên. |
+| **Thời hạn tối đa** | 24 giờ (`STUDENT_MAX_TTL_MS = 86.400.000 ms`), không set `Max-Age` (session cookie — đóng trình duyệt là hết phiên) | 8 giờ (`STAFF_MAX_TTL_MS = 28.800.000 ms`), không set `Max-Age` (session cookie) |
+| **Idle timeout** | **60 phút** (`STUDENT_IDLE_TTL_MS`), chỉ gia hạn `last_active_at` khi có request tương tác; các endpoint polling passive (`/api/auth/me`, `/api/health`, `/api/conversations/unread-count`, `/api/conversations`, `GET /api/conversations/:id/messages`) không kéo dài phiên. | **30 phút** (`STAFF_IDLE_TTL_MS`), chỉ gia hạn `last_active_at` khi có request tương tác; các endpoint polling passive không kéo dài phiên. |
 | **Thu hồi phiên tức thì** | - Bấm Đăng xuất (`POST /api/auth/logout`)<br/>- Bị Manager khóa<br/>- Đặt lại mật khẩu thành công qua OTP email trường (`POST /forgot-password/confirm`)<br/>- Đổi mật khẩu (xóa mọi phiên khác `id != currentSessionId`) | - Bấm Đăng xuất<br/>- Bị Admin khóa tài khoản<br/>- Đặt lại mật khẩu thành công qua mã 6 số |
 
 ---
